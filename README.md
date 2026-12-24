@@ -2,7 +2,7 @@
 
 **ZeroWall** is a native C++17 live wallpaper player (Video & Interactive Web/HTML5), desktop icon organizer (**Desktop Pods**), and **12-Model Desktop Widget Suite** built directly on Win32, Direct3D 11, Media Foundation, DirectWrite, WASAPI, and on-demand Edge WebView2 — packed into a single standalone **~791 KB** executable with zero Electron and zero external DLLs.
 
-Engineered for near-zero resource usage: **~5 MB RAM** while playing native D3D11VA video (**< 1 MB** when idle or UI closed, `0` Chromium processes), and an on-demand Edge WebView2 mode for interactive WebGL/YouTube wallpapers (**~100–160 MB** live, **~16–48 MB** suspended, automatically hibernated to **0 MB WebView2 RAM** after 10 seconds covered or fullscreen).
+Engineered for near-zero resource usage: **~5 MB RAM** while playing native D3D11VA video (**< 1 MB** when idle or UI closed, `0` Chromium processes), and an on-demand Edge WebView2 mode for interactive WebGL/YouTube wallpapers (**~50–90 MB** live, automatically hibernated to **0 MB WebView2 RAM** after 10 seconds covered or fullscreen).
 
 <p align="center">
   <img src="docs/desktop-pod-hud.jpg" alt="ZeroWall Desktop Pod and Analog Telemetry Widget" width="49%" />
@@ -28,14 +28,12 @@ Engineered for near-zero resource usage: **~5 MB RAM** while playing native D3D1
 
 ## Supported Wallpaper Types
 
-| Type | Supported Formats / Sources | Engine | Active RAM (Typical) | Fullscreen / Idle RAM | Interactive |
-| :--- | :--- | :--- | :--- | :--- | :---: |
-| **Local Video** | `.mp4`, `.mkv`, `.mov`, `.m4v`, `.wmv`, `.avi` | Native Direct3D 11 (`D3D11VA`) + Auto-Proxy | **~5 MB** (`0` WebView2) | **< 1 MB** (`0% GPU/CPU`) | — |
-| **Interactive Webpage** | `https://...` (WebGL, Three.js, Canvas, Shaders, CSS) | On-Demand Edge WebView2 (`Memory LOW`) | **~100 – 160 MB** | **0 MB WebView2** (`> 10s`)\* | Mouse, Click, Drag, Scroll |
-| **YouTube** | `watch?v=`, `youtu.be/`, `shorts/`, `live/`, `embed/` | Virtual HTTPS Host (`WebView2`) + Auto-Fallback | **~100 – 160 MB** | **0 MB WebView2** (`> 10s`)\* | Auto-Loop / Fullscreen |
-| **Local HTML5** | `.html`, `.htm` (offline scenes & custom shaders) | On-Demand Edge WebView2 | **~80 – 140 MB** | **0 MB WebView2** (`> 10s`)\* | Mouse, Click, Drag, Scroll |
-
-> \* When the desktop is covered for `< 10s`, WebView2 drops to **~16 – 48 MB** via `TrySuspend` + EcoQoS. After `10s` covered or fullscreen, WebView2 terminates cleanly (**0 MB** Chromium RAM, `0` processes) and auto-reloads seamlessly when you return to the desktop.
+| Type | Supported Formats / Sources | Interactive |
+| :--- | :--- | :---: |
+| **Local Video** | `.mp4`, `.mkv`, `.mov`, `.m4v`, `.wmv`, `.avi` | — |
+| **Interactive Webpage** | `https://...` (WebGL, Three.js, Canvas, Shaders, CSS) | Mouse, Click, Drag, Scroll |
+| **YouTube** | `watch?v=`, `youtu.be/`, `shorts/`, `live/`, `embed/` | Auto-Loop / Fullscreen |
+| **Local HTML5** | `.html`, `.htm` | Mouse, Click, Drag, Scroll |
 
 ---
 
