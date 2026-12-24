@@ -1256,6 +1256,9 @@ void StudioUI::ExecuteHit(const HitRegion& hit) {
         case HitAction::TogglePauseBat:
             if (cfg && m_cb.setPauseOnBattery) m_cb.setPauseOnBattery(!cfg->pauseOnBattery);
             break;
+        case HitAction::ToggleWebInteractive:
+            if (cfg && m_cb.setWebInteractive) m_cb.setWebInteractive(!cfg->webInteractive);
+            break;
         default:
             break;
     }
@@ -1836,7 +1839,7 @@ void StudioUI::Render() {
         auto mons = DesktopHost::EnumerateMonitors();
         bool multiMon = mons.size() > 1;
         int vidRows = multiMon ? 5 : 4;  // Language + FPS + Resolution + Scale (+ Display)
-        int sysRows = 5;
+        int sysRows = 6;
 
         Gdiplus::SolidBrush panelBg(Gdiplus::Color(255, 19, 21, 30));
         Gdiplus::Pen panelPen(Gdiplus::Color(255, 34, 38, 52), 1.0f);
@@ -1911,11 +1914,12 @@ void StudioUI::Render() {
         drawSwitchRow(y, 0, Tr(L"Start with Windows", L"Auto-Start Windows"), cfg.autoStart, HitAction::ToggleAutoStart);
         drawSwitchRow(y, 1, Tr(L"Pause on Fullscreen", L"Pause saat Fullscreen"), cfg.pauseOnFullscreen, HitAction::TogglePauseFs);
         drawSwitchRow(y, 2, Tr(L"Pause on Battery", L"Pause saat Baterai"), cfg.pauseOnBattery, HitAction::TogglePauseBat);
-        drawSwitchRow(y, 3, Tr(L"Hide Desktop Icons", L"Sembunyikan Ikon Desktop"),
+        drawSwitchRow(y, 3, Tr(L"Interactive Web", L"Web Interaktif"), cfg.webInteractive, HitAction::ToggleWebInteractive);
+        drawSwitchRow(y, 4, Tr(L"Hide Desktop Icons", L"Sembunyikan Ikon Desktop"),
                       !DesktopPodsManager::AreNativeDesktopIconsVisible(), HitAction::ToggleHideNative);
 
         {
-            int ry = y + 4 * rowH;
+            int ry = y + 5 * rowH;
             g.DrawLine(&sepPen, panelX + S(18), ry, panelX + panelW - S(18), ry);
             g.DrawString(Tr(L"Pod Icons", L"Ikon di Dalam Pod"), -1, &fontBody,
                          Gdiplus::RectF(static_cast<float>(panelX + S(20)), static_cast<float>(ry),

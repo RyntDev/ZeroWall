@@ -28,6 +28,8 @@ public:
 
     void SetHostHwnd(HWND hostHwnd);
     void SetMaxFps(int maxFps);
+    void SetInteractive(bool interactive);
+    bool IsInteractive() const { return m_interactive; }
     void SetThumbnailReadyCallback(std::function<void()> cb);
 
     bool LoadUrl(const std::wstring& sourceUrl);
@@ -45,10 +47,11 @@ public:
     const std::wstring& GetCurrentSource() const { return m_sourceUrl; }
     const std::wstring& GetLastError() const { return m_lastError; }
 
-    // Internal COM callbacks
+    // Internal COM & Raw Input callbacks
     void OnEnvironmentCreated(int gen, HRESULT hr, ICoreWebView2Environment* env);
     void OnControllerCreated(int gen, HRESULT hr, ICoreWebView2Controller* ctrl);
     void OnNavigationCompleted();
+    void OnRawMouseInput(HRAWINPUT hRawInput);
 
 private:
     static std::wstring FindEmbeddedWebViewDll();
@@ -68,10 +71,19 @@ private:
     bool StartWebViewRuntime();
     bool EnsureWebChildWindow();
     void DestroyWebChildWindow();
+    void SyncRawInputState();
+    void DestroyRawInputWindow();
+    void DispatchWebMouseEvent(const wchar_t* type, double cssX, double cssY,
+                               const wchar_t* button, int buttons, int clickCount,
+                               double wheelDeltaY = 0.0);
+    double GetHostDpiScale() const;
 
     HWND m_hostHwnd = nullptr;
     HWND m_webHwnd = nullptr;
+    HWND m_inputHwnd = nullptr;
     bool m_webClassRegistered = false;
+    bool m_inputClassRegistered = false;
+    bool m_rawInputRegistered = false;
     HMODULE m_ebDll = nullptr;
     ICoreWebView2Environment* m_env = nullptr;
     ICoreWebView2Controller* m_controller = nullptr;
@@ -87,6 +99,11 @@ private:
     bool m_paused = false;
     bool m_hibernated = false;
     bool m_initializing = false;
+    bool m_interactive = true;
+    bool m_leftBtnDown = false;
+    int m_lastMouseX = -1;
+    int m_lastMouseY = -1;
+    ULONGLONG m_lastMoveForwardTick = 0;
     int m_maxFps = 24;
     int m_thumbCountdown = 0;
     int m_thumbRetries = 2;

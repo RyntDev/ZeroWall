@@ -267,6 +267,7 @@ AppConfig ConfigManager::Load() {
 
     cfg.pauseOnFullscreen = GetPrivateProfileIntW(kIniSection, L"PauseOnFullscreen", 1, ini.c_str()) != 0;
     cfg.pauseOnBattery = GetPrivateProfileIntW(kIniSection, L"PauseOnBattery", 0, ini.c_str()) != 0;
+    cfg.webInteractive = GetPrivateProfileIntW(kIniSection, L"WebInteractive", 1, ini.c_str()) != 0;
     cfg.fillScreen = GetPrivateProfileIntW(kIniSection, L"FillScreen", 1, ini.c_str()) != 0;
     int savedScale = static_cast<int>(GetPrivateProfileIntW(kIniSection, L"ScaleMode", -1, ini.c_str()));
     if (savedScale >= 0 && savedScale <= 2) {
@@ -338,6 +339,7 @@ void ConfigManager::Save(const AppConfig& cfg) {
     WritePrivateProfileStringW(kIniSection, L"VideoPath", cfg.videoPath.c_str(), ini.c_str());
     WritePrivateProfileStringW(kIniSection, L"PauseOnFullscreen", cfg.pauseOnFullscreen ? L"1" : L"0", ini.c_str());
     WritePrivateProfileStringW(kIniSection, L"PauseOnBattery", cfg.pauseOnBattery ? L"1" : L"0", ini.c_str());
+    WritePrivateProfileStringW(kIniSection, L"WebInteractive", cfg.webInteractive ? L"1" : L"0", ini.c_str());
     WritePrivateProfileStringW(kIniSection, L"FillScreen", (cfg.scaleMode == 0) ? L"1" : L"0", ini.c_str());
     WritePrivateProfileStringW(kIniSection, L"ScaleMode", std::to_wstring(cfg.scaleMode).c_str(), ini.c_str());
     WritePrivateProfileStringW(kIniSection, L"RenderHeight", std::to_wstring(cfg.renderHeight).c_str(), ini.c_str());

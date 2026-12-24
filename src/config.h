@@ -8,6 +8,7 @@ struct AppConfig {
     std::vector<std::wstring> libraryPaths;
     bool pauseOnFullscreen = true;
     bool pauseOnBattery = false;
+    bool webInteractive = true;
     bool fillScreen = true;
     int scaleMode = 0;      // 0 = Fill (crop), 1 = Fit (letterbox), 2 = Stretch
     int renderHeight = 0;   // 0 = Auto (native monitor), 720, 1080, 1440

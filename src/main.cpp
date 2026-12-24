@@ -44,6 +44,7 @@ enum MenuId : UINT {
   IDM_OPEN_UI = 1000,
   IDM_OPEN_VIDEO = 1001,
   IDM_OPEN_WEB = 1015,
+  IDM_WEB_INTERACTIVE = 1016,
   IDM_TOGGLE_PAUSE = 1002,
   IDM_PAUSE_FULLSCREEN = 1003,
   IDM_PAUSE_BATTERY = 1004,
@@ -339,6 +340,7 @@ void LoadAndPlayVideo(const std::wstring &path) {
     g_app.video.Shutdown();
     g_app.web.SetHostHwnd(g_app.desktop.GetHwnd());
     g_app.web.SetMaxFps(g_app.config.maxFps);
+    g_app.web.SetInteractive(g_app.config.webInteractive);
     if (g_app.web.LoadUrl(path)) {
       g_app.effectivelyPaused = false;
       EvaluatePlaybackState(true);
@@ -616,6 +618,9 @@ void ShowTrayMenu() {
               Tr(L"Pause on Fullscreen", L"Pause Fullscreen"));
   AppendMenuW(menu, MF_STRING | (g_app.config.pauseOnBattery ? MF_CHECKED : 0),
               IDM_PAUSE_BATTERY, Tr(L"Pause on Battery", L"Pause Baterai"));
+  AppendMenuW(menu,
+              MF_STRING | (g_app.config.webInteractive ? MF_CHECKED : 0),
+              IDM_WEB_INTERACTIVE, Tr(L"Interactive Web", L"Web Interaktif"));
 
   HMENU dispMenu = CreatePopupMenu();
 
@@ -773,6 +778,13 @@ void HandleMenuCommand(UINT id) {
     g_app.config.pauseOnBattery = !g_app.config.pauseOnBattery;
     ConfigManager::Save(g_app.config);
     EvaluatePlaybackState(false);
+    break;
+
+  case IDM_WEB_INTERACTIVE:
+    g_app.config.webInteractive = !g_app.config.webInteractive;
+    ConfigManager::Save(g_app.config);
+    g_app.web.SetInteractive(g_app.config.webInteractive);
+    g_app.studioUi.Refresh();
     break;
 
   case IDM_FILL_SCREEN:
@@ -1341,6 +1353,11 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
       ConfigManager::Save(g_app.config);
       EvaluatePlaybackState(false);
     };
+    cb.setWebInteractive = [](bool en) {
+      g_app.config.webInteractive = en;
+      ConfigManager::Save(g_app.config);
+      g_app.web.SetInteractive(en);
+    };
     cb.setAutoStart = [](bool en) {
       if (ConfigManager::SetAutoStartEnabled(en)) {
         g_app.config.autoStart = ConfigManager::IsAutoStartEnabled();
@@ -1371,6 +1388,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     g_app.videoEngineReady = true;
     g_app.web.SetHostHwnd(g_app.desktop.GetHwnd());
     g_app.web.SetMaxFps(g_app.config.maxFps);
+    g_app.web.SetInteractive(g_app.config.webInteractive);
     g_app.video.SetScaleMode(g_app.config.scaleMode);
     g_app.video.SetRenderMaxHeight(g_app.config.renderHeight);
     g_app.video.SetMaxFps(g_app.config.maxFps);

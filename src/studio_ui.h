@@ -27,6 +27,7 @@ struct StudioUiCallbacks {
     std::function<void(int)> setLanguage;
     std::function<void(bool)> setPauseOnFullscreen;
     std::function<void(bool)> setPauseOnBattery;
+    std::function<void(bool)> setWebInteractive;
     std::function<void(bool)> setAutoStart;
     std::function<void()> restoreAllVault;
 
@@ -88,6 +89,7 @@ private:
         ToggleAutoStart,
         TogglePauseFs,
         TogglePauseBat,
+        ToggleWebInteractive,
     };
 
     struct HitRegion {

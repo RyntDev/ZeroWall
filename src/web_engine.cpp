@@ -16,6 +16,7 @@
 namespace {
 
 constexpr wchar_t kWebHostClassName[] = L"ZeroWall_WebHost";
+constexpr wchar_t kWebInputClassName[] = L"ZeroWall_WebInput";
 
 LRESULT CALLBACK WebHostWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                                 LPARAM lParam) {
@@ -29,6 +30,32 @@ LRESULT CALLBACK WebHostWndProc(HWND hwnd, UINT msg, WPARAM wParam,
   default:
     return DefWindowProcW(hwnd, msg, wParam, lParam);
   }
+}
+
+LRESULT CALLBACK WebInputWndProc(HWND hwnd, UINT msg, WPARAM wParam,
+                                 LPARAM lParam) {
+  auto *self = reinterpret_cast<WebEngine *>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+  if (msg == WM_NCCREATE) {
+    auto *cs = reinterpret_cast<CREATESTRUCTW *>(lParam);
+    SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                      reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+    return TRUE;
+  }
+  if (msg == WM_INPUT && self) {
+    self->OnRawMouseInput(reinterpret_cast<HRAWINPUT>(lParam));
+    return 0;
+  }
+  return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+bool IsDesktopSurfaceClass(const wchar_t *cls) {
+  return wcscmp(cls, L"SysListView32") == 0 ||
+         wcscmp(cls, L"SHELLDLL_DefView") == 0 ||
+         wcscmp(cls, L"Progman") == 0 || wcscmp(cls, L"WorkerW") == 0 ||
+         wcscmp(cls, L"ZeroWall_WallpaperHost") == 0 ||
+         wcscmp(cls, L"ZeroWall_WebHost") == 0 ||
+         wcscmp(cls, L"Chrome_RenderWidgetHostHWND") == 0 ||
+         wcsncmp(cls, L"Chrome_WidgetWin_", 17) == 0;
 }
 
 constexpr ULONGLONG kHibernateDelayMs = 10000ULL;
@@ -758,6 +785,212 @@ void WebEngine::SetMaxFps(int maxFps) {
   ApplyFpsLimitScript();
 }
 
+void WebEngine::SetInteractive(bool interactive) {
+  m_interactive = interactive;
+  SyncRawInputState();
+}
+
+double WebEngine::GetHostDpiScale() const {
+  UINT dpi = 96;
+  HWND h = m_webHwnd ? m_webHwnd : m_hostHwnd;
+  if (h && IsWindow(h)) {
+    HMODULE u32 = GetModuleHandleW(L"user32.dll");
+    if (u32) {
+      using GetDpiForWindowFn = UINT(WINAPI *)(HWND);
+      auto fn = reinterpret_cast<GetDpiForWindowFn>(
+          GetProcAddress(u32, "GetDpiForWindow"));
+      if (fn) {
+        UINT d = fn(h);
+        if (d >= 96)
+          dpi = d;
+      }
+    }
+  }
+  return static_cast<double>(dpi) / 96.0;
+}
+
+void WebEngine::DispatchWebMouseEvent(const wchar_t *type, double cssX,
+                                      double cssY, const wchar_t *button,
+                                      int buttons, int clickCount,
+                                      double wheelDeltaY) {
+  if (!m_webview || !type)
+    return;
+  wchar_t json[320]{};
+  if (wcscmp(type, L"mouseWheel") == 0) {
+    swprintf_s(
+        json,
+        L"{\"type\":\"mouseWheel\",\"x\":%.1f,\"y\":%.1f,\"deltaX\":0,\"deltaY\":%.1f}",
+        cssX, cssY, wheelDeltaY);
+  } else if (button && button[0] != L'\0') {
+    swprintf_s(
+        json,
+        L"{\"type\":\"%s\",\"x\":%.1f,\"y\":%.1f,\"button\":\"%s\",\"buttons\":%d,\"clickCount\":%d}",
+        type, cssX, cssY, button, buttons, clickCount);
+  } else {
+    swprintf_s(
+        json,
+        L"{\"type\":\"%s\",\"x\":%.1f,\"y\":%.1f,\"buttons\":%d}",
+        type, cssX, cssY, buttons);
+  }
+  m_webview->CallDevToolsProtocolMethod(L"Input.dispatchMouseEvent", json,
+                                        nullptr);
+}
+
+void WebEngine::SyncRawInputState() {
+  bool wantInput = m_active && m_interactive && !m_paused && !m_hibernated &&
+                   m_webview != nullptr && m_webHwnd != nullptr;
+  if (!wantInput) {
+    DestroyRawInputWindow();
+    return;
+  }
+  if (m_rawInputRegistered && m_inputHwnd && IsWindow(m_inputHwnd)) {
+    return;
+  }
+  if (!m_hostHwnd || !IsWindow(m_hostHwnd))
+    return;
+
+  HINSTANCE hInst = reinterpret_cast<HINSTANCE>(
+      GetWindowLongPtrW(m_hostHwnd, GWLP_HINSTANCE));
+  if (!m_inputClassRegistered) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = WebInputWndProc;
+    wc.hInstance = hInst;
+    wc.lpszClassName = kWebInputClassName;
+    RegisterClassExW(&wc);
+    m_inputClassRegistered = true;
+  }
+  if (!m_inputHwnd || !IsWindow(m_inputHwnd)) {
+    m_inputHwnd = CreateWindowExW(0, kWebInputClassName, L"", 0, 0, 0, 0, 0,
+                                  HWND_MESSAGE, nullptr, hInst, this);
+  }
+  if (!m_inputHwnd)
+    return;
+
+  RAWINPUTDEVICE rid{};
+  rid.usUsagePage = 0x01; // Generic Desktop Controls
+  rid.usUsage = 0x02;     // Mouse
+  rid.dwFlags = RIDEV_INPUTSINK;
+  rid.hwndTarget = m_inputHwnd;
+  if (RegisterRawInputDevices(&rid, 1, sizeof(rid))) {
+    m_rawInputRegistered = true;
+  }
+}
+
+void WebEngine::DestroyRawInputWindow() {
+  if (m_leftBtnDown && m_webview) {
+    double sc = GetHostDpiScale();
+    DispatchWebMouseEvent(L"mouseReleased",
+                          std::max(0, m_lastMouseX) / sc,
+                          std::max(0, m_lastMouseY) / sc, L"left", 0, 1);
+  }
+  m_leftBtnDown = false;
+  m_lastMouseX = -1;
+  m_lastMouseY = -1;
+
+  if (m_rawInputRegistered) {
+    RAWINPUTDEVICE rid{};
+    rid.usUsagePage = 0x01;
+    rid.usUsage = 0x02;
+    rid.dwFlags = RIDEV_REMOVE;
+    rid.hwndTarget = nullptr;
+    RegisterRawInputDevices(&rid, 1, sizeof(rid));
+    m_rawInputRegistered = false;
+  }
+  if (m_inputHwnd) {
+    if (IsWindow(m_inputHwnd)) {
+      DestroyWindow(m_inputHwnd);
+    }
+    m_inputHwnd = nullptr;
+  }
+}
+
+void WebEngine::OnRawMouseInput(HRAWINPUT hRawInput) {
+  if (!m_active || !m_interactive || m_paused || m_hibernated || !m_webview ||
+      !m_webHwnd) {
+    return;
+  }
+
+  RAWINPUT ri{};
+  UINT sz = sizeof(ri);
+  if (GetRawInputData(hRawInput, RID_INPUT, &ri, &sz,
+                      sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1) ||
+      ri.header.dwType != RIM_TYPEMOUSE) {
+    return;
+  }
+
+  const USHORT flags = ri.data.mouse.usButtonFlags;
+  bool btnDown = (flags & RI_MOUSE_LEFT_BUTTON_DOWN) != 0;
+  bool btnUp = (flags & RI_MOUSE_LEFT_BUTTON_UP) != 0;
+  bool wheel = (flags & RI_MOUSE_WHEEL) != 0;
+  bool moved = (ri.data.mouse.lLastX != 0 || ri.data.mouse.lLastY != 0);
+
+  if (!btnDown && !btnUp && !wheel && !moved)
+    return;
+
+  POINT pt{};
+  if (!GetCursorPos(&pt))
+    return;
+
+  RECT hostRc{};
+  if (!GetWindowRect(m_webHwnd, &hostRc)) {
+    return;
+  }
+
+  double sc = GetHostDpiScale();
+  int lx = pt.x - hostRc.left;
+  int ly = pt.y - hostRc.top;
+
+  // Release any active drag cleanly if left button goes up anywhere
+  if (btnUp && m_leftBtnDown) {
+    m_leftBtnDown = false;
+    DispatchWebMouseEvent(L"mouseReleased", lx / sc, ly / sc, L"left", 0, 1);
+    return;
+  }
+
+  if (!PtInRect(&hostRc, pt)) {
+    return;
+  }
+
+  // Forward ONLY when cursor is directly over the empty Desktop surface
+  // (never interferes with Pods, Widgets, Taskbar, or application windows!)
+  HWND hit = WindowFromPoint(pt);
+  if (!hit)
+    return;
+  wchar_t cls[128]{};
+  if (GetClassNameW(hit, cls, static_cast<int>(std::size(cls))) <= 0 ||
+      !IsDesktopSurfaceClass(cls)) {
+    return;
+  }
+
+  if (btnDown) {
+    m_leftBtnDown = true;
+    m_lastMouseX = lx;
+    m_lastMouseY = ly;
+    DispatchWebMouseEvent(L"mouseMoved", lx / sc, ly / sc, nullptr, 0, 0);
+    DispatchWebMouseEvent(L"mousePressed", lx / sc, ly / sc, L"left", 1, 1);
+    return;
+  }
+
+  if (wheel) {
+    SHORT delta = static_cast<SHORT>(ri.data.mouse.usButtonData);
+    DispatchWebMouseEvent(L"mouseWheel", lx / sc, ly / sc, nullptr, 0, 0,
+                          -static_cast<double>(delta));
+  }
+
+  if (moved && (lx != m_lastMouseX || ly != m_lastMouseY)) {
+    ULONGLONG now = GetTickCount64();
+    if (now - m_lastMoveForwardTick >= 16ULL) {
+      m_lastMoveForwardTick = now;
+      m_lastMouseX = lx;
+      m_lastMouseY = ly;
+      DispatchWebMouseEvent(L"mouseMoved", lx / sc, ly / sc,
+                            m_leftBtnDown ? L"left" : nullptr,
+                            m_leftBtnDown ? 1 : 0, 0);
+    }
+  }
+}
+
 void WebEngine::SetThumbnailReadyCallback(std::function<void()> cb) {
   m_onThumbReady = std::move(cb);
 }
@@ -858,7 +1091,7 @@ bool WebEngine::StartWebViewRuntime() {
   std::wstring userDataDir = GetWebDataDirectory();
   auto *opts = new EnvOptionsImpl(
       L"--autoplay-policy=no-user-gesture-required "
-      L"--enable-low-end-device-mode "
+      L"--disable-backgrounding-occluded-windows "
       L"--disable-site-isolation-trials "
       L"--disable-background-timer-throttling "
       L"--disable-renderer-backgrounding "
@@ -873,9 +1106,9 @@ bool WebEngine::StartWebViewRuntime() {
       L"--disable-speech-api "
       L"--disable-breakpad "
       L"--disable-gpu-shader-disk-cache "
-      L"--disable-features=msWebOOUI,msPdfOOUI,Translate,BackForwardCache,"
-      L"MediaRouter,OptimizationHints,AutofillServerCommunication,"
-      L"HeavyAdIntervention "
+      L"--disable-features=CalculateNativeWinOcclusion,msWebOOUI,msPdfOOUI,"
+      L"Translate,BackForwardCache,MediaRouter,OptimizationHints,"
+      L"AutofillServerCommunication,HeavyAdIntervention "
       L"--disk-cache-size=1048576 "
       L"--media-cache-size=1048576 "
       L"--js-flags=--optimize-for-size --max-old-space-size=48");
@@ -1034,18 +1267,26 @@ void WebEngine::OnControllerCreated(int gen, HRESULT hr,
         L"    s.textContent='html,body{overflow:hidden!important;scrollbar-width:none!important;}::-webkit-scrollbar{display:none!important;}';"
         L"    (document.head||document.documentElement).appendChild(s);"
         L"  }catch(e){}"
-        L"  const origRaf=window.requestAnimationFrame;"
+        L"  const origRaf=window.requestAnimationFrame,origCaf=window.cancelAnimationFrame;"
         L"  if(origRaf){"
-        L"    let lastTs=0;"
+        L"    let lastTs=0,nextId=1,sched=false,q=new Map();"
+        L"    function tick(ts){"
+        L"      const fps=window.__zwFps|0;"
+        L"      const minDt=(fps>0&&fps<60)?(1000/fps):0;"
+        L"      if(minDt<=0||!lastTs||ts-lastTs>=minDt-1.5){"
+        L"        lastTs=ts;sched=false;"
+        L"        const batch=Array.from(q.values());q.clear();"
+        L"        for(let i=0;i<batch.length;i++){try{batch[i](ts);}catch(_){}}"
+        L"      }else{origRaf.call(window,tick);}"
+        L"    }"
         L"    window.requestAnimationFrame=function(cb){"
         L"      const fps=window.__zwFps|0;"
         L"      if(fps<=0||fps>=60)return origRaf.call(window,cb);"
-        L"      const minDt=1000/fps;"
-        L"      return origRaf.call(window,function step(ts){"
-        L"        if(!lastTs||ts-lastTs>=minDt-1.5){lastTs=ts;cb(ts);}"
-        L"        else{origRaf.call(window,step);}"
-        L"      });"
+        L"      const id=nextId++;q.set(id,cb);"
+        L"      if(!sched){sched=true;origRaf.call(window,tick);}"
+        L"      return id;"
         L"    };"
+        L"    if(origCaf){window.cancelAnimationFrame=function(id){q.delete(id);origCaf.call(window,id);};}"
         L"  }"
         L"  if(location.hostname.indexOf('youtube.com')!==-1&&location.pathname.indexOf('/embed/')===0){"
         L"    const chk=()=>{try{"
@@ -1082,6 +1323,7 @@ void WebEngine::OnControllerCreated(int gen, HRESULT hr,
 
     UpdateBounds();
     ApplyVisibilityAndSuspendState();
+    SyncRawInputState();
     if (!m_navUri.empty()) {
       m_webview->Navigate(m_navUri.c_str());
     }
@@ -1156,6 +1398,8 @@ void WebEngine::Hibernate() {
   m_initializing = false;
   m_thumbCountdown = 0;
   m_warmupTrimCountdown = 0;
+  m_secondTrimCountdown = 0;
+  DestroyRawInputWindow();
 
   if (m_webview) {
     m_webview->Release();
@@ -1324,6 +1568,7 @@ void WebEngine::ApplyVisibilityAndSuspendState() {
 
   if (wv3)
     wv3->Release();
+  SyncRawInputState();
 }
 
 void WebEngine::Play() {
@@ -1371,8 +1616,10 @@ void WebEngine::Unload() {
   m_initializing = false;
   m_thumbCountdown = 0;
   m_warmupTrimCountdown = 0;
+  m_secondTrimCountdown = 0;
   m_pausedSinceTick = 0;
   m_lastTrimTick = 0;
+  DestroyRawInputWindow();
   m_sourceUrl.clear();
   m_navUri.clear();
 

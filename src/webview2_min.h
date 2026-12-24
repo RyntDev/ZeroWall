@@ -214,7 +214,8 @@ struct ICoreWebView2 : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE _slot30() = 0;
     virtual HRESULT STDMETHODCALLTYPE _slot31() = 0;
     virtual HRESULT STDMETHODCALLTYPE _slot32() = 0;
-    virtual HRESULT STDMETHODCALLTYPE _slot33() = 0;
+    virtual HRESULT STDMETHODCALLTYPE CallDevToolsProtocolMethod(
+        LPCWSTR methodName, LPCWSTR parametersAsJson, IUnknown* handler) = 0;                             // +33
     virtual HRESULT STDMETHODCALLTYPE get_BrowserProcessId(UINT32* value) = 0;                             // +34
     virtual HRESULT STDMETHODCALLTYPE _slot35() = 0;
     virtual HRESULT STDMETHODCALLTYPE _slot36() = 0;
