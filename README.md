@@ -124,9 +124,9 @@ Enable **Settings → Interactive Web** and paste any URL below into **Wallpaper
 
 ---
 
-## SmartScreen & SHA-256 Verification
+## SHA-256 Verification
 
-Because ZeroWall is an unsigned open-source release, Windows SmartScreen may show a warning on first launch. Verify binary integrity against `SHA256SUMS.txt`:
+Verify release integrity against `SHA256SUMS.txt` on the Releases page:
 ```powershell
 Get-FileHash .\ZeroWall.exe -Algorithm SHA256
 ```
