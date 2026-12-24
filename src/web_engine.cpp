@@ -2,11 +2,13 @@
 
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cwctype>
+#include <unordered_set>
 #include <vector>
 
 #include "webview2_min.h"
@@ -26,6 +28,37 @@ LRESULT CALLBACK WebHostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         default:
             return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
+}
+
+constexpr ULONGLONG kHibernateDelayMs = 15000ULL;
+constexpr ULONGLONG kPeriodicTrimIntervalMs = 20000ULL;
+
+void ApplyProcessEcoAndTrim(DWORD pid, bool enableEcoQos) {
+    HANDLE hProc = OpenProcess(
+        PROCESS_SET_QUOTA | PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION,
+        FALSE, pid);
+    if (!hProc) return;
+
+    // Trim working set pages so Chromium sheds idle/warmed-up memory immediately
+    SetProcessWorkingSetSize(hProc, static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+
+    // Apply Windows EcoQoS (efficiency mode) cleanly when paused or backgrounded
+    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    if (k32) {
+        struct ProcessPowerThrottlingState {
+            ULONG Version;
+            ULONG ControlMask;
+            ULONG StateMask;
+        };
+        using SetProcInfoFn = BOOL(WINAPI*)(HANDLE, int, LPVOID, DWORD);
+        auto fn = reinterpret_cast<SetProcInfoFn>(GetProcAddress(k32, "SetProcessInformation"));
+        if (fn) {
+            ProcessPowerThrottlingState pts{1u, 1u, enableEcoQos ? 1u : 0u};
+            fn(hProc, 4, &pts, sizeof(pts));
+        }
+    }
+
+    CloseHandle(hProc);
 }
 
 using CreateWebViewEnvInternalFn = HRESULT(STDAPICALLTYPE*)(
@@ -191,8 +224,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr, ICoreWebView2Environment* env) override {
         if (m_owner) {
-            (void)m_gen;
-            m_owner->OnEnvironmentCreated(hr, env);
+            m_owner->OnEnvironmentCreated(m_gen, hr, env);
         }
         return S_OK;
     }
@@ -225,8 +257,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE Invoke(HRESULT hr, ICoreWebView2Controller* ctrl) override {
         if (m_owner) {
-            (void)m_gen;
-            m_owner->OnControllerCreated(hr, ctrl);
+            m_owner->OnControllerCreated(m_gen, hr, ctrl);
         }
         return S_OK;
     }
@@ -536,31 +567,10 @@ void WebEngine::DestroyWebChildWindow() {
     }
 }
 
-bool WebEngine::LoadUrl(const std::wstring& sourceUrl) {
-    if (!m_hostHwnd || !IsWindow(m_hostHwnd) || sourceUrl.empty()) {
-        return false;
-    }
+bool WebEngine::StartWebViewRuntime() {
     if (!EnsureWebChildWindow()) {
         return false;
     }
-
-    m_sourceUrl = sourceUrl;
-    m_navUri = NormalizeNavigationUri(sourceUrl);
-    m_lastError.clear();
-    m_active = true;
-    m_paused = false;
-    m_thumbCountdown = 3;
-
-    ShowWindow(m_hostHwnd, SW_SHOWNOACTIVATE);
-
-    // If WebView2 controller is already alive, navigate instantly!
-    if (m_webview && m_controller) {
-        ApplyVisibilityAndSuspendState();
-        UpdateBounds();
-        m_webview->Navigate(m_navUri.c_str());
-        return true;
-    }
-
     if (m_initializing) {
         return true;
     }
@@ -569,13 +579,11 @@ bool WebEngine::LoadUrl(const std::wstring& sourceUrl) {
         std::wstring dllPath = FindEmbeddedWebViewDll();
         if (dllPath.empty()) {
             m_lastError = L"Microsoft Edge WebView2 Runtime not found.";
-            m_active = false;
             return false;
         }
         m_ebDll = LoadLibraryExW(dllPath.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
         if (!m_ebDll) {
             m_lastError = L"Failed to load EmbeddedBrowserWebView.dll.";
-            m_active = false;
             return false;
         }
     }
@@ -584,7 +592,6 @@ bool WebEngine::LoadUrl(const std::wstring& sourceUrl) {
         GetProcAddress(m_ebDll, "CreateWebViewEnvironmentWithOptionsInternal"));
     if (!createEnvFn) {
         m_lastError = L"WebView2 entry point missing.";
-        m_active = false;
         return false;
     }
 
@@ -596,7 +603,20 @@ bool WebEngine::LoadUrl(const std::wstring& sourceUrl) {
         L"--autoplay-policy=no-user-gesture-required "
         L"--disable-background-timer-throttling "
         L"--disable-renderer-backgrounding "
-        L"--disable-features=msWebOOUI,msPdfOOUI");
+        L"--renderer-process-limit=1 "
+        L"--disable-extensions "
+        L"--disable-sync "
+        L"--disable-component-update "
+        L"--disable-background-networking "
+        L"--disable-default-apps "
+        L"--disable-domain-reliability "
+        L"--disable-client-side-phishing-detection "
+        L"--disable-speech-api "
+        L"--disable-breakpad "
+        L"--disable-features=msWebOOUI,msPdfOOUI,Translate,BackForwardCache,MediaRouter,OptimizationHints "
+        L"--disk-cache-size=1048576 "
+        L"--media-cache-size=1048576 "
+        L"--js-flags=--max-old-space-size=64");
     auto* handler = new EnvCompletedHandler(this, gen);
 
     HRESULT hr = createEnvFn(true, 0, userDataDir.c_str(), opts, handler);
@@ -606,22 +626,55 @@ bool WebEngine::LoadUrl(const std::wstring& sourceUrl) {
     if (FAILED(hr)) {
         m_initializing = false;
         m_lastError = L"Failed to initialize WebView2 environment.";
+        return false;
+    }
+    return true;
+}
+
+bool WebEngine::LoadUrl(const std::wstring& sourceUrl) {
+    if (!m_hostHwnd || !IsWindow(m_hostHwnd) || sourceUrl.empty()) {
+        return false;
+    }
+
+    m_sourceUrl = sourceUrl;
+    m_navUri = NormalizeNavigationUri(sourceUrl);
+    m_lastError.clear();
+    m_active = true;
+    m_paused = false;
+    m_hibernated = false;
+    m_pausedSinceTick = 0;
+
+    std::wstring thumbPath = GetCachedThumbnailPath(m_sourceUrl);
+    m_thumbCountdown = (thumbPath.empty() || GetFileAttributesW(thumbPath.c_str()) == INVALID_FILE_ATTRIBUTES) ? 3 : 0;
+    m_warmupTrimCountdown = 3;
+
+    ShowWindow(m_hostHwnd, SW_SHOWNOACTIVATE);
+
+    // If WebView2 controller is already alive, navigate instantly!
+    if (m_webview && m_controller) {
+        ApplyVisibilityAndSuspendState();
+        UpdateBounds();
+        m_webview->Navigate(m_navUri.c_str());
+        return true;
+    }
+
+    if (!StartWebViewRuntime()) {
         m_active = false;
         return false;
     }
     return true;
 }
 
-void WebEngine::OnEnvironmentCreated(HRESULT hr, ICoreWebView2Environment* env) {
-    if (!m_active || FAILED(hr) || !env || !m_webHwnd || !IsWindow(m_webHwnd)) {
-        m_initializing = false;
+void WebEngine::OnEnvironmentCreated(int gen, HRESULT hr, ICoreWebView2Environment* env) {
+    if (gen != m_generation || !m_active || m_hibernated || FAILED(hr) || !env || !m_webHwnd || !IsWindow(m_webHwnd)) {
+        if (gen == m_generation) m_initializing = false;
         return;
     }
     if (m_env) m_env->Release();
     m_env = env;
     m_env->AddRef();
 
-    auto* ctrlHandler = new CtrlCompletedHandler(this, m_generation);
+    auto* ctrlHandler = new CtrlCompletedHandler(this, gen);
     HRESULT hr2 = m_env->CreateCoreWebView2Controller(m_webHwnd, ctrlHandler);
     ctrlHandler->Release();
     if (FAILED(hr2)) {
@@ -629,12 +682,13 @@ void WebEngine::OnEnvironmentCreated(HRESULT hr, ICoreWebView2Environment* env) 
     }
 }
 
-void WebEngine::OnControllerCreated(HRESULT hr, ICoreWebView2Controller* ctrl) {
-    m_initializing = false;
-    if (!m_active || FAILED(hr) || !ctrl) {
+void WebEngine::OnControllerCreated(int gen, HRESULT hr, ICoreWebView2Controller* ctrl) {
+    if (gen != m_generation || !m_active || m_hibernated || FAILED(hr) || !ctrl) {
+        if (gen == m_generation) m_initializing = false;
         if (ctrl) ctrl->Close();
         return;
     }
+    m_initializing = false;
 
     if (m_controller) {
         m_controller->Close();
@@ -650,6 +704,11 @@ void WebEngine::OnControllerCreated(HRESULT hr, ICoreWebView2Controller* ctrl) {
     m_controller->get_CoreWebView2(&m_webview);
 
     if (m_webview) {
+        UINT32 bpid = 0;
+        if (SUCCEEDED(m_webview->get_BrowserProcessId(&bpid)) && bpid != 0) {
+            m_browserPid = static_cast<DWORD>(bpid);
+        }
+
         ICoreWebView2Settings* settings = nullptr;
         if (SUCCEEDED(m_webview->get_Settings(&settings)) && settings) {
             settings->put_IsScriptEnabled(TRUE);
@@ -684,15 +743,125 @@ void WebEngine::OnControllerCreated(HRESULT hr, ICoreWebView2Controller* ctrl) {
 
 void WebEngine::OnNavigationCompleted() {
     if (!m_active || !m_webview) return;
-    // Wait ~2.5s (3 guard ticks) so WebGL/CSS animations render their first frames
-    m_thumbCountdown = 3;
+    std::wstring thumbPath = GetCachedThumbnailPath(m_sourceUrl);
+    if (thumbPath.empty() || GetFileAttributesW(thumbPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        m_thumbCountdown = 3;
+    }
+    // Schedule fast post-warmup RAM trim (~2.5s after page settles)
+    m_warmupTrimCountdown = 3;
 }
 
-void WebEngine::OnThumbnailCaptureTimer() {
-    if (!m_active || !m_webview || m_thumbCountdown <= 0 || m_paused) return;
-    --m_thumbCountdown;
-    if (m_thumbCountdown == 0) {
-        CapturePreviewToCache();
+void WebEngine::TrimProcessTree(bool enableEcoQos) {
+    if (m_browserPid == 0) return;
+
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        ApplyProcessEcoAndTrim(m_browserPid, enableEcoQos);
+        return;
+    }
+
+    struct ProcPair { DWORD pid; DWORD ppid; };
+    std::vector<ProcPair> all;
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            all.push_back({pe.th32ProcessID, pe.th32ParentProcessID});
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+
+    std::unordered_set<DWORD> tree;
+    tree.insert(m_browserPid);
+    bool added = true;
+    while (added) {
+        added = false;
+        for (const auto& p : all) {
+            if (tree.count(p.ppid) && !tree.count(p.pid)) {
+                tree.insert(p.pid);
+                added = true;
+            }
+        }
+    }
+
+    for (DWORD pid : tree) {
+        ApplyProcessEcoAndTrim(pid, enableEcoQos);
+    }
+    m_lastTrimTick = GetTickCount64();
+}
+
+void WebEngine::Hibernate() {
+    if (!m_active || m_hibernated) return;
+    ++m_generation;
+    m_hibernated = true;
+    m_initializing = false;
+    m_thumbCountdown = 0;
+    m_warmupTrimCountdown = 0;
+
+    if (m_webview) {
+        m_webview->Release();
+        m_webview = nullptr;
+    }
+    if (m_controller) {
+        m_controller->Close();
+        m_controller->Release();
+        m_controller = nullptr;
+    }
+    if (m_env) {
+        m_env->Release();
+        m_env = nullptr;
+    }
+    m_browserPid = 0;
+    DestroyWebChildWindow();
+    if (m_ebDll) {
+        FreeLibrary(m_ebDll);
+        m_ebDll = nullptr;
+    }
+    if (m_hostHwnd && IsWindow(m_hostHwnd)) {
+        ShowWindow(m_hostHwnd, SW_HIDE);
+    }
+    // Trim ZeroWall.exe Working Set right back under 1 MB
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+}
+
+void WebEngine::OnMaintenanceTick() {
+    if (!m_active) return;
+
+    // 1. Auto-hibernate (0 MB WebView2!) if desktop stayed covered/paused > 15 seconds
+    if (m_paused) {
+        if (!m_hibernated && m_pausedSinceTick != 0 &&
+            (GetTickCount64() - m_pausedSinceTick) >= kHibernateDelayMs) {
+            Hibernate();
+            m_warmupTrimCountdown = 2;  // One follow-up self-trim after Chromium teardown finishes
+        } else if (m_hibernated && m_warmupTrimCountdown > 0) {
+            --m_warmupTrimCountdown;
+            if (m_warmupTrimCountdown == 0) {
+                SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+            }
+        }
+        return;
+    }
+
+    if (!m_webview) return;
+
+    // 2. Capture live 16:9 preview thumbnail once WebGL/page settles
+    if (m_thumbCountdown > 0) {
+        --m_thumbCountdown;
+        if (m_thumbCountdown == 0) {
+            CapturePreviewToCache();
+        }
+    }
+
+    // 3. Post-warmup & periodic Working-Set trim on ZeroWall's WebView2 tree
+    if (m_warmupTrimCountdown > 0) {
+        --m_warmupTrimCountdown;
+        if (m_warmupTrimCountdown == 0) {
+            TrimProcessTree(false);
+            SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
+        }
+    } else if (m_lastTrimTick != 0 &&
+               (GetTickCount64() - m_lastTrimTick) >= kPeriodicTrimIntervalMs) {
+        TrimProcessTree(false);
     }
 }
 
@@ -768,24 +937,48 @@ void WebEngine::ApplyVisibilityAndSuspendState() {
 void WebEngine::Play() {
     if (!m_active) return;
     m_paused = false;
+    m_pausedSinceTick = 0;
+
+    if (m_hibernated) {
+        // Wake back up automatically when returning to desktop
+        m_hibernated = false;
+        if (m_hostHwnd && IsWindow(m_hostHwnd)) {
+            ShowWindow(m_hostHwnd, SW_SHOWNOACTIVATE);
+        }
+        m_warmupTrimCountdown = 3;
+        StartWebViewRuntime();
+        return;
+    }
+
     if (m_hostHwnd && IsWindow(m_hostHwnd)) {
         ShowWindow(m_hostHwnd, SW_SHOWNOACTIVATE);
     }
     ApplyVisibilityAndSuspendState();
+    TrimProcessTree(false);
 }
 
 void WebEngine::Pause() {
     if (!m_active) return;
+    if (!m_paused) {
+        m_pausedSinceTick = GetTickCount64();
+    }
     m_paused = true;
-    ApplyVisibilityAndSuspendState();
+    if (!m_hibernated) {
+        ApplyVisibilityAndSuspendState();
+        TrimProcessTree(true);
+    }
 }
 
 void WebEngine::Unload() {
     ++m_generation;
     m_active = false;
     m_paused = false;
+    m_hibernated = false;
     m_initializing = false;
     m_thumbCountdown = 0;
+    m_warmupTrimCountdown = 0;
+    m_pausedSinceTick = 0;
+    m_lastTrimTick = 0;
     m_sourceUrl.clear();
     m_navUri.clear();
 
@@ -802,6 +995,7 @@ void WebEngine::Unload() {
         m_env->Release();
         m_env = nullptr;
     }
+    m_browserPid = 0;
     DestroyWebChildWindow();
     if (m_ebDll) {
         FreeLibrary(m_ebDll);
@@ -810,4 +1004,5 @@ void WebEngine::Unload() {
     if (m_hostHwnd && IsWindow(m_hostHwnd)) {
         ShowWindow(m_hostHwnd, SW_HIDE);
     }
+    SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
 }

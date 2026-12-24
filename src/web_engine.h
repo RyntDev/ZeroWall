@@ -35,17 +35,18 @@ public:
     void Play();
     void Pause();
     void UpdateBounds();
-    void OnThumbnailCaptureTimer();
+    void OnMaintenanceTick();
 
     bool IsActive() const { return m_active; }
     bool IsReady() const { return m_webview != nullptr && m_controller != nullptr; }
     bool IsPaused() const { return m_paused; }
+    bool IsHibernated() const { return m_hibernated; }
     const std::wstring& GetCurrentSource() const { return m_sourceUrl; }
     const std::wstring& GetLastError() const { return m_lastError; }
 
     // Internal COM callbacks
-    void OnEnvironmentCreated(HRESULT hr, ICoreWebView2Environment* env);
-    void OnControllerCreated(HRESULT hr, ICoreWebView2Controller* ctrl);
+    void OnEnvironmentCreated(int gen, HRESULT hr, ICoreWebView2Environment* env);
+    void OnControllerCreated(int gen, HRESULT hr, ICoreWebView2Controller* ctrl);
     void OnNavigationCompleted();
 
 private:
@@ -56,6 +57,9 @@ private:
 
     void ApplyVisibilityAndSuspendState();
     void CapturePreviewToCache();
+    void TrimProcessTree(bool enableEcoQos);
+    void Hibernate();
+    bool StartWebViewRuntime();
     bool EnsureWebChildWindow();
     void DestroyWebChildWindow();
 
@@ -66,6 +70,7 @@ private:
     ICoreWebView2Environment* m_env = nullptr;
     ICoreWebView2Controller* m_controller = nullptr;
     ICoreWebView2* m_webview = nullptr;
+    DWORD m_browserPid = 0;
 
     std::wstring m_sourceUrl;
     std::wstring m_navUri;
@@ -74,7 +79,11 @@ private:
 
     bool m_active = false;
     bool m_paused = false;
+    bool m_hibernated = false;
     bool m_initializing = false;
     int m_thumbCountdown = 0;
+    int m_warmupTrimCountdown = 0;
+    ULONGLONG m_pausedSinceTick = 0;
+    ULONGLONG m_lastTrimTick = 0;
     int m_generation = 0;
 };

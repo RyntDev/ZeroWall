@@ -1,6 +1,6 @@
 # ZeroWall — Ultra-Low RAM Live Wallpaper, Desktop Pods & Widgets (Windows 10/11)
 
-**ZeroWall** is a native C++17 live wallpaper player (Video & Interactive Web/HTML5), desktop icon organizer (**Desktop Pods**), and **12-Model Desktop Widget Suite** built directly on Win32, Direct3D 11, Media Foundation, DirectWrite, WASAPI, and on-demand Edge WebView2 — packed into a single standalone **~768 KB** executable with zero Electron and zero external DLLs.
+**ZeroWall** is a native C++17 live wallpaper player (Video & Interactive Web/HTML5), desktop icon organizer (**Desktop Pods**), and **12-Model Desktop Widget Suite** built directly on Win32, Direct3D 11, Media Foundation, DirectWrite, WASAPI, and on-demand Edge WebView2 — packed into a single standalone **~775 KB** executable with zero Electron and zero external DLLs.
 
 Engineered for near-zero resource usage: **~5 MB RAM while actively playing live wallpaper**, **< 1 MB RAM while idle or when the UI is closed**, and **0% CPU/GPU** whenever fullscreen apps run, the desktop is covered, the display sleeps, or on battery.
 
@@ -31,7 +31,7 @@ Engineered for near-zero resource usage: **~5 MB RAM while actively playing live
 ### 2. Hybrid Live Wallpaper Engine (D3D11VA Video + On-Demand Web/HTML5)
 - **Hardware GPU Video (`D3D11` `FLIP_DISCARD`)** with *Post-Warmup RAM Trim*, *EcoQoS*, and **Auto-Proxy GPU Cache** (`~5 MB` active RAM, `< 1 MB` idle).
 - **Interactive Web & HTML5 Wallpapers (Zero-Bloat On-Demand WebView2):** Load any website URL, WebGL/Shader scene, YouTube link, or local `.html` file behind the desktop with automatic live 16:9 thumbnail capture — without bundling `WebView2Loader.dll` and without loading WebView2 at all when playing video wallpapers!
-- **Smart Auto-Pause & Suspend:** Automatically pauses video (and calls `ICoreWebView2::TrySuspend` on webpages) for **0% CPU/GPU** during fullscreen games, covered desktop, screen lock (`Win+L`), sleep, or battery power.
+- **Smart Auto-Pause & 15s Zero-MB Web Hibernation:** Video pauses immediately at **0% CPU/GPU**. Web wallpapers immediately call `ICoreWebView2::TrySuspend` + process-tree memory trim & EcoQoS when covered, and automatically **hibernate completely (`0 MB` WebView2 RAM, 0 Chromium processes)** after 15 seconds covered/fullscreen — then seamlessly auto-reload when you return to the desktop!
 - **Multi-Monitor & Quality Controls:** Primary monitor, specific monitor, or span all displays; FPS limits (`15 / 24 / 30 / Native`), resolution cap (`Auto / 720p / 1080p / 1440p`), and scale modes (`Fill / Fit / Stretch`).
 
 ### 3. Desktop Pods (Desktop App & Folder Organizer)

@@ -200,7 +200,7 @@ struct ICoreWebView2 : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE _slot31() = 0;
     virtual HRESULT STDMETHODCALLTYPE _slot32() = 0;
     virtual HRESULT STDMETHODCALLTYPE _slot33() = 0;
-    virtual HRESULT STDMETHODCALLTYPE _slot34() = 0;
+    virtual HRESULT STDMETHODCALLTYPE get_BrowserProcessId(UINT32* value) = 0;                             // +34
     virtual HRESULT STDMETHODCALLTYPE _slot35() = 0;
     virtual HRESULT STDMETHODCALLTYPE _slot36() = 0;
     virtual HRESULT STDMETHODCALLTYPE _slot37() = 0;
@@ -273,3 +273,4 @@ struct ICoreWebView2_8 : public ICoreWebView2_7 {
     virtual HRESULT STDMETHODCALLTYPE _s8_5() = 0;
     virtual HRESULT STDMETHODCALLTYPE _s8_6() = 0;
 };
+

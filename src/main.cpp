@@ -1042,7 +1042,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
       }
       bool occluded = false;
       EvaluatePlaybackState(false, &occluded);
-      g_app.web.OnThumbnailCaptureTimer();
+      g_app.web.OnMaintenanceTick();
       g_app.pods.OnDesktopGuardTick(!occluded);
     } else if (wParam == kTimerDisplaySettle) {
       KillTimer(hwnd, kTimerDisplaySettle);
