@@ -18,6 +18,12 @@ Engineered for near-zero resource usage: **~5 MB RAM while actively playing live
   <img src="docs/preview-settings.png" alt="ZeroWall Settings" width="49%" />
 </p>
 
+<p align="center">
+  <a href="https://sociabuzz.com/rynodev/tribe" target="_blank" rel="noopener noreferrer">
+    <img src="docs/support-banner.svg" alt="Buy Me a Coffee — Support ZeroWall Development on SociaBuzz" width="98%" />
+  </a>
+</p>
+
 ---
 
 ## Features
@@ -95,16 +101,6 @@ or in PowerShell:
 .\build.ps1
 ```
 To build the Windows installer, compile `installer\ZeroWall.iss` with **Inno Setup 6**.
-
----
-
-## Support Development
-
-<p align="center">
-  <a href="https://sociabuzz.com/rynodev/tribe" target="_blank" rel="noopener noreferrer">
-    <img src="docs/support-banner.svg" alt="Buy Me a Coffee — Support ZeroWall Development on SociaBuzz" width="100%" />
-  </a>
-</p>
 
 ---
 
