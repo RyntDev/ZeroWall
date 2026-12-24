@@ -2,7 +2,16 @@
 
 **ZeroWall** is a native C++17 live wallpaper player, desktop icon organizer (**Desktop Pods**), and **12-Model Desktop Widget Suite** built directly on Win32, Direct3D 11, Media Foundation, DirectWrite, and WASAPI — packed into a single standalone **~740 KB** executable with zero Electron, zero WebView, and zero external runtime dependencies.
 
-Engineered for near-zero resource usage: **< 1 MB RAM while idle in the background** (automatically freeing all UI & thumbnail memory when the window closes) and **0% CPU/GPU** whenever fullscreen apps run, the desktop is covered, the display sleeps, or on battery.
+Engineered for near-zero resource usage: **~5 MB RAM while actively playing live wallpaper**, **< 1 MB RAM while idle or when the UI is closed**, and **0% CPU/GPU** whenever fullscreen apps run, the desktop is covered, the display sleeps, or on battery.
+
+<p align="center">
+  <img src="docs/desktop-pod-hud.jpg" alt="ZeroWall Desktop Pod and Analog Telemetry Widget" width="49%" />
+  <img src="docs/desktop-japanese-widget.jpg" alt="ZeroWall Japanese Vertical Widget and Curtain Pod" width="49%" />
+</p>
+
+<p align="center">
+  <img src="docs/benchmark-footprint.png" alt="ZeroWall ~5 MB Engine Memory Footprint" width="98%" />
+</p>
 
 <p align="center">
   <img src="docs/preview-widget.png" alt="ZeroWall Widget Studio" width="49%" />
