@@ -63,6 +63,7 @@ jobs:
             src/media_controller.cpp \
             src/desktop_pods.cpp \
             src/video_engine.cpp \
+            src/web_engine.cpp \
             src/power_monitor.cpp \
             src/studio_ui.cpp \
             src/main.cpp \

@@ -1,5 +1,6 @@
 #include "studio_ui.h"
 
+#include <commdlg.h>
 #include <dwmapi.h>
 #include <gdiplus.h>
 #include <psapi.h>
@@ -12,6 +13,7 @@
 #include <cwctype>
 
 #include "i18n.h"
+#include "web_engine.h"
 
 namespace {
 
@@ -39,7 +41,8 @@ bool IsSupportedVideoExt(const std::wstring& path) {
     std::wstring ext = path.substr(dot);
     for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
     return (ext == L".mp4" || ext == L".mkv" || ext == L".mov" ||
-            ext == L".wmv" || ext == L".m4v" || ext == L".avi" || ext == L".webm");
+            ext == L".wmv" || ext == L".m4v" || ext == L".avi" ||
+            ext == L".webm" || ext == L".html" || ext == L".htm");
 }
 
 void AddRoundedRect(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r) {
@@ -289,6 +292,25 @@ void DrawWidgetMiniPreview(Gdiplus::Graphics& g, WidgetModel m, const Gdiplus::F
     }
 }
 
+Gdiplus::Bitmap* LoadPngThumbnailCopy(const std::wstring& pngPath) {
+    if (pngPath.empty() || GetFileAttributesW(pngPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+        return nullptr;
+    }
+    Gdiplus::Bitmap src(pngPath.c_str());
+    if (src.GetLastStatus() != Gdiplus::Ok || src.GetWidth() == 0 || src.GetHeight() == 0) {
+        return nullptr;
+    }
+    UINT w = src.GetWidth();
+    UINT h = src.GetHeight();
+    UINT tw = std::min<UINT>(w, 480u);
+    UINT th = std::max<UINT>(1u, static_cast<UINT>(std::lround(static_cast<double>(h) * tw / w)));
+    auto* copy = new Gdiplus::Bitmap(static_cast<INT>(tw), static_cast<INT>(th), PixelFormat32bppPARGB);
+    Gdiplus::Graphics cg(copy);
+    cg.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+    cg.DrawImage(&src, 0, 0, static_cast<INT>(tw), static_cast<INT>(th));
+    return copy;
+}
+
 Gdiplus::Bitmap* ExtractShellThumbnail(const std::wstring& path, int targetW, int targetH) {
     if (path.empty() || GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         return nullptr;
@@ -495,6 +517,255 @@ void StudioUI::Refresh() {
     }
 }
 
+void StudioUI::InvalidateWebThumbnails() {
+    for (auto it = m_thumbs.begin(); it != m_thumbs.end();) {
+        if (WebEngine::IsWebSource(it->path)) {
+            if (it->bmp) {
+                delete static_cast<Gdiplus::Bitmap*>(it->bmp);
+            }
+            it = m_thumbs.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    Refresh();
+}
+
+namespace {
+
+struct WebUrlPromptState {
+    HWND hwnd = nullptr;
+    HWND editHwnd = nullptr;
+    HFONT font = nullptr;
+    HBRUSH bgBrush = nullptr;
+    HBRUSH editBrush = nullptr;
+    std::wstring result;
+    bool accepted = false;
+    bool done = false;
+};
+
+constexpr int kIdUrlEdit = 4001;
+constexpr int kIdUrlBrowse = 4002;
+constexpr int kIdUrlOk = 4003;
+constexpr int kIdUrlCancel = 4004;
+
+LRESULT CALLBACK WebUrlDialogProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* st = reinterpret_cast<WebUrlPromptState*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (msg) {
+        case WM_NCCREATE: {
+            auto* cs = reinterpret_cast<CREATESTRUCTW*>(lParam);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(cs->lpCreateParams));
+            return TRUE;
+        }
+        case WM_CTLCOLORSTATIC:
+        case WM_CTLCOLORDLG: {
+            if (!st) break;
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(hdc, RGB(230, 236, 248));
+            SetBkColor(hdc, RGB(18, 20, 28));
+            return reinterpret_cast<INT_PTR>(st->bgBrush);
+        }
+        case WM_CTLCOLOREDIT: {
+            if (!st) break;
+            HDC hdc = reinterpret_cast<HDC>(wParam);
+            SetTextColor(hdc, RGB(244, 247, 252));
+            SetBkColor(hdc, RGB(28, 31, 44));
+            return reinterpret_cast<INT_PTR>(st->editBrush);
+        }
+        case WM_COMMAND: {
+            if (!st) break;
+            WORD id = LOWORD(wParam);
+            if (id == kIdUrlOk || id == IDOK) {
+                wchar_t buf[2048]{};
+                GetWindowTextW(st->editHwnd, buf, static_cast<int>(std::size(buf)));
+                std::wstring u = buf;
+                while (!u.empty() && iswspace(u.front())) u.erase(u.begin());
+                while (!u.empty() && iswspace(u.back())) u.pop_back();
+                if (!u.empty()) {
+                    if (!WebEngine::IsWebSource(u) && GetFileAttributesW(u.c_str()) == INVALID_FILE_ATTRIBUTES) {
+                        u = L"https://" + u;
+                    }
+                    st->result = u;
+                    st->accepted = true;
+                    st->done = true;
+                    DestroyWindow(hwnd);
+                }
+                return 0;
+            }
+            if (id == kIdUrlCancel || id == IDCANCEL) {
+                st->done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            if (id == kIdUrlBrowse) {
+                wchar_t fbuf[4096]{};
+                OPENFILENAMEW ofn{};
+                ofn.lStructSize = sizeof(ofn);
+                ofn.hwndOwner = hwnd;
+                ofn.lpstrFilter = L"HTML (*.html;*.htm)\0*.html;*.htm\0All (*.*)\0*.*\0";
+                ofn.lpstrFile = fbuf;
+                ofn.nMaxFile = static_cast<DWORD>(std::size(fbuf));
+                ofn.lpstrTitle = Tr(L"Select HTML Wallpaper", L"Pilih Wallpaper HTML");
+                ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+                if (GetOpenFileNameW(&ofn)) {
+                    SetWindowTextW(st->editHwnd, fbuf);
+                    SetFocus(st->editHwnd);
+                }
+                return 0;
+            }
+            break;
+        }
+        case WM_CLOSE:
+            if (st) st->done = true;
+            DestroyWindow(hwnd);
+            return 0;
+        default:
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+}  // namespace
+
+bool StudioUI::PromptWebUrl(HINSTANCE hInstance, HWND ownerHwnd, std::wstring& outUrl) {
+    static bool reg = false;
+    constexpr wchar_t kCls[] = L"ZeroWall_UrlDialog";
+    if (!reg) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = WebUrlDialogProc;
+        wc.hInstance = hInstance;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = CreateSolidBrush(RGB(18, 20, 28));
+        wc.lpszClassName = kCls;
+        RegisterClassExW(&wc);
+        reg = true;
+    }
+
+    HDC sdc = GetDC(nullptr);
+    float sc = sdc ? std::max(1.0f, static_cast<float>(GetDeviceCaps(sdc, LOGPIXELSX)) / 96.0f) : 1.0f;
+    if (sdc) ReleaseDC(nullptr, sdc);
+    auto sx = [sc](int v) { return static_cast<int>(std::lround(v * sc)); };
+
+    int w = sx(480);
+    int h = sx(178);
+    RECT ref{};
+    if (ownerHwnd && IsWindow(ownerHwnd)) {
+        GetWindowRect(ownerHwnd, &ref);
+    } else {
+        ref = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+    }
+    int x = ref.left + ((ref.right - ref.left) - w) / 2;
+    int y = ref.top + ((ref.bottom - ref.top) - h) / 2;
+
+    WebUrlPromptState st;
+    st.bgBrush = CreateSolidBrush(RGB(18, 20, 28));
+    st.editBrush = CreateSolidBrush(RGB(28, 31, 44));
+    st.font = CreateFontW(-sx(13), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                          CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+
+    HWND dlg = CreateWindowExW(
+        WS_EX_DLGMODALFRAME,
+        kCls,
+        Tr(L"Add Web Wallpaper", L"Tambah Wallpaper Web"),
+        WS_POPUP | WS_CAPTION | WS_SYSMENU,
+        x, y, w, h,
+        ownerHwnd, nullptr, hInstance, &st);
+    if (!dlg) {
+        DeleteObject(st.bgBrush);
+        DeleteObject(st.editBrush);
+        DeleteObject(st.font);
+        return false;
+    }
+    st.hwnd = dlg;
+
+    BOOL dark = TRUE;
+    DwmSetWindowAttribute(dlg, kDwmAttrDarkMode, &dark, sizeof(dark));
+    DWORD corner = 2;
+    DwmSetWindowAttribute(dlg, kDwmAttrCornerPref, &corner, sizeof(corner));
+    COLORREF cap = RGB(18, 20, 28);
+    DwmSetWindowAttribute(dlg, kDwmAttrCaptionColor, &cap, sizeof(cap));
+
+    RECT cr{};
+    GetClientRect(dlg, &cr);
+    int cw = cr.right - cr.left;
+
+    HWND lbl = CreateWindowExW(0, L"STATIC",
+                               Tr(L"Website URL or HTML file", L"URL Website atau file HTML"),
+                               WS_CHILD | WS_VISIBLE,
+                               sx(18), sx(16), cw - sx(36), sx(20),
+                               dlg, nullptr, hInstance, nullptr);
+    st.editHwnd = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
+                                  WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL,
+                                  sx(18), sx(42), cw - sx(36), sx(30),
+                                  dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdUrlEdit)),
+                                  hInstance, nullptr);
+    constexpr UINT kEmSetCueBanner = 0x1501;
+    SendMessageW(st.editHwnd, kEmSetCueBanner, TRUE,
+                 reinterpret_cast<LPARAM>(L"https://louie.co.nz/25th_hour/"));
+
+    HWND btnBrowse = CreateWindowExW(0, L"BUTTON",
+                                     Tr(L"HTML File...", L"File HTML..."),
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                     sx(18), sx(88), sx(104), sx(32),
+                                     dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdUrlBrowse)),
+                                     hInstance, nullptr);
+    HWND btnCancel = CreateWindowExW(0, L"BUTTON",
+                                     Tr(L"Cancel", L"Batal"),
+                                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                     cw - sx(18) - sx(82) - sx(8) - sx(82), sx(88), sx(82), sx(32),
+                                     dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdUrlCancel)),
+                                     hInstance, nullptr);
+    HWND btnOk = CreateWindowExW(0, L"BUTTON",
+                                 Tr(L"Add", L"Tambah"),
+                                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+                                 cw - sx(18) - sx(82), sx(88), sx(82), sx(32),
+                                 dlg, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kIdUrlOk)),
+                                 hInstance, nullptr);
+
+    for (HWND c : {lbl, st.editHwnd, btnBrowse, btnCancel, btnOk}) {
+        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(st.font), TRUE);
+    }
+
+    if (ownerHwnd && IsWindow(ownerHwnd)) {
+        EnableWindow(ownerHwnd, FALSE);
+    }
+    ShowWindow(dlg, SW_SHOWNORMAL);
+    UpdateWindow(dlg);
+    SetFocus(st.editHwnd);
+
+    MSG msg{};
+    while (!st.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) {
+            SendMessageW(dlg, WM_COMMAND, kIdUrlOk, 0);
+            continue;
+        }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) {
+            SendMessageW(dlg, WM_COMMAND, kIdUrlCancel, 0);
+            continue;
+        }
+        if (!IsDialogMessageW(dlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+
+    if (ownerHwnd && IsWindow(ownerHwnd)) {
+        EnableWindow(ownerHwnd, TRUE);
+        SetForegroundWindow(ownerHwnd);
+    }
+    DeleteObject(st.bgBrush);
+    DeleteObject(st.editBrush);
+    DeleteObject(st.font);
+
+    if (st.accepted) {
+        outUrl = st.result;
+        return true;
+    }
+    return false;
+}
+
 void StudioUI::EnsureBackBuffer(int w, int h) {
     if (w <= 0 || h <= 0) return;
     if (m_backDc && m_backDib && m_backW == w && m_backH == h) return;
@@ -558,7 +829,11 @@ void* StudioUI::GetOrLoadThumbnail(const std::wstring& path) {
     ThumbEntry entry;
     entry.path = path;
     entry.attempted = true;
-    entry.bmp = ExtractShellThumbnail(path, 384, 216);
+    if (WebEngine::IsWebSource(path)) {
+        entry.bmp = LoadPngThumbnailCopy(WebEngine::GetCachedThumbnailPath(path));
+    } else {
+        entry.bmp = ExtractShellThumbnail(path, 384, 216);
+    }
     m_thumbs.push_back(entry);
     return entry.bmp;
 }
@@ -569,6 +844,10 @@ std::vector<StudioUI::DropdownItem> StudioUI::BuildDropdownItems(DropdownId id) 
     const AppConfig* cfg = m_cb.getConfig ? &m_cb.getConfig() : nullptr;
 
     switch (id) {
+        case DropdownId::AddWallpaper:
+            items.push_back({Tr(L"Video File...", L"File Video..."), 0, false});
+            items.push_back({Tr(L"Web URL / HTML...", L"URL Web / HTML..."), 1, false});
+            break;
         case DropdownId::WidgetPosition: {
             WidgetAnchor cur = pods ? pods->GetWidgetAnchor() : WidgetAnchor::DockedPod;
             const WidgetAnchor order[8] = {
@@ -648,6 +927,10 @@ std::vector<StudioUI::DropdownItem> StudioUI::BuildDropdownItems(DropdownId id) 
 void StudioUI::ApplyDropdownSelection(DropdownId id, int value) {
     DesktopPodsManager* pods = m_cb.getPods ? m_cb.getPods() : nullptr;
     switch (id) {
+        case DropdownId::AddWallpaper:
+            if (value == 0 && m_cb.openVideoPicker) m_cb.openVideoPicker();
+            else if (value == 1 && m_cb.openWebUrlPicker) m_cb.openWebUrlPicker();
+            break;
         case DropdownId::WidgetPosition:
             if (pods) pods->SetWidgetAnchor(static_cast<WidgetAnchor>(value));
             break;
@@ -1151,9 +1434,29 @@ void StudioUI::Render() {
     if (m_activeTab == 0) {
         int btnH = S(32);
         int btnY = (topBarH - btnH) / 2;
-        int addW = S(86);
+        int addW = S(96);
         int addX = W - padX - addW;
-        drawButton(addX, btnY, addW, btnH, Tr(L"+ Add", L"+ Tambah"), HitAction::AddVideo, 0, true);
+        bool addOpen = (m_openDropdown == DropdownId::AddWallpaper);
+        bool addHov = addHit(addX, btnY, addW, btnH, HitAction::OpenDropdown,
+                             static_cast<int>(DropdownId::AddWallpaper));
+        if (addOpen) {
+            m_dropdownAnchor = {addX, btnY, addX + addW, btnY + btnH};
+        }
+        {
+            float rx = static_cast<float>(addX), ry = static_cast<float>(btnY);
+            float rw = static_cast<float>(addW), rh = static_cast<float>(btnH);
+            Gdiplus::SolidBrush bg((addOpen || addHov) ? Gdiplus::Color(255, 36, 40, 54)
+                                                       : Gdiplus::Color(255, 24, 27, 38));
+            FillRoundedRect(g, bg, rx, ry, rw, rh, 7.0f * sc);
+            Gdiplus::LinearGradientBrush* rb = CreateRainbowBrush(rx, ry, rw, rh, (addOpen || addHov) ? 255 : 215);
+            Gdiplus::Pen bp(rb, 1.3f * sc);
+            DrawRoundedRect(g, bp, rx, ry, rw, rh, 7.0f * sc);
+            delete rb;
+            g.DrawString(Tr(L"+ Add", L"+ Tambah"), -1, &fontBtn,
+                         Gdiplus::RectF(rx + S(10), ry, rw - S(28), rh), &sfLeft, &txtHi);
+            DrawChevronDown(g, rx + rw - S(14), ry + rh * 0.5f, 7.0f * sc,
+                            Gdiplus::Color(255, 232, 238, 250), addOpen);
+        }
         if (m_cb.hasVideo && m_cb.hasVideo()) {
             int pW = S(72);
             bool paused = m_cb.isManualPaused && m_cb.isManualPaused();
@@ -1213,6 +1516,7 @@ void StudioUI::Render() {
                 Gdiplus::GraphicsState st = g.Save();
                 g.SetClip(&clipPath, Gdiplus::CombineModeIntersect);
 
+                bool isWeb = WebEngine::IsWebSource(vpath);
                 auto* thumb = static_cast<Gdiplus::Bitmap*>(GetOrLoadThumbnail(vpath));
                 if (thumb && thumb->GetWidth() > 0 && thumb->GetHeight() > 0) {
                     float tw = static_cast<float>(thumb->GetWidth());
@@ -1228,10 +1532,23 @@ void StudioUI::Render() {
                     DrawRainbowZeroMark(g, fx + fw * 0.5f - S(16), fy + thumbH * 0.5f - S(16), static_cast<float>(S(32)));
                 }
 
+                // Subtle compact "WEB" badge top-left for webpage cards
+                if (isWeb) {
+                    int bw = S(36), bh = S(18);
+                    Gdiplus::SolidBrush wbg(Gdiplus::Color(195, 14, 16, 24));
+                    FillRoundedRect(g, wbg, fx + S(8), fy + S(8), static_cast<float>(bw), static_cast<float>(bh), 4.0f * sc);
+                    Gdiplus::Pen wbd(Gdiplus::Color(150, 96, 110, 145), 1.0f);
+                    DrawRoundedRect(g, wbd, fx + S(8), fy + S(8), static_cast<float>(bw), static_cast<float>(bh), 4.0f * sc);
+                    Gdiplus::Font fTag(&ff, 9.5f * sc, Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
+                    g.DrawString(L"WEB", -1, &fTag,
+                                 Gdiplus::RectF(fx + S(8), fy + S(8), static_cast<float>(bw), static_cast<float>(bh)),
+                                 &sfCenter, &txtHi);
+                }
+
                 Gdiplus::SolidBrush barBg(isActive ? Gdiplus::Color(255, 24, 27, 38) : Gdiplus::Color(255, 20, 22, 31));
                 g.FillRectangle(&barBg, fx, fy + thumbH, fw, static_cast<float>(S(32)));
 
-                std::wstring title = GetShortTitleFromPath(vpath);
+                std::wstring title = isWeb ? WebEngine::FormatDisplayTitle(vpath) : GetShortTitleFromPath(vpath);
                 g.DrawString(title.c_str(), -1, &fontBody,
                              Gdiplus::RectF(fx + S(10), fy + thumbH, fw - S(20), static_cast<float>(S(32))),
                              &sfLeft, isActive ? &txtHi : &txtMid);
@@ -1261,7 +1578,8 @@ void StudioUI::Render() {
                     DrawRoundedRect(g, bp, fx, fy, fw, fh, rad);
                 }
             } else {
-                bool addHov = addHit(cx, cy, cardW, cardH, HitAction::AddVideo);
+                bool addHov = addHit(cx, cy, cardW, cardH, HitAction::OpenDropdown,
+                                     static_cast<int>(DropdownId::AddWallpaper));
                 Gdiplus::SolidBrush bg(addHov ? Gdiplus::Color(255, 24, 27, 38) : Gdiplus::Color(255, 18, 20, 28));
                 FillRoundedRect(g, bg, fx, fy, fw, fh, rad);
                 Gdiplus::Pen dashPen(addHov ? Gdiplus::Color(255, 110, 120, 150) : Gdiplus::Color(255, 48, 53, 72), 1.2f);
@@ -1272,7 +1590,7 @@ void StudioUI::Render() {
                 g.DrawString(L"+", -1, &fontPlus,
                              Gdiplus::RectF(fx, fy + fh * 0.22f, fw, fh * 0.36f), &sfCenter,
                              addHov ? &txtHi : &txtMid);
-                g.DrawString(Tr(L"Add Video", L"Tambah Video"), -1, &fontBtn,
+                g.DrawString(Tr(L"Add Wallpaper", L"Tambah Wallpaper"), -1, &fontBtn,
                              Gdiplus::RectF(fx, fy + fh * 0.56f, fw, fh * 0.24f), &sfCenter,
                              addHov ? &txtHi : &txtDim);
             }

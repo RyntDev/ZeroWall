@@ -1,6 +1,6 @@
 # ZeroWall — Ultra-Low RAM Live Wallpaper, Desktop Pods & Widgets (Windows 10/11)
 
-**ZeroWall** is a native C++17 live wallpaper player, desktop icon organizer (**Desktop Pods**), and **12-Model Desktop Widget Suite** built directly on Win32, Direct3D 11, Media Foundation, DirectWrite, and WASAPI — packed into a single standalone **~740 KB** executable with zero Electron, zero WebView, and zero external runtime dependencies.
+**ZeroWall** is a native C++17 live wallpaper player (Video & Interactive Web/HTML5), desktop icon organizer (**Desktop Pods**), and **12-Model Desktop Widget Suite** built directly on Win32, Direct3D 11, Media Foundation, DirectWrite, WASAPI, and on-demand Edge WebView2 — packed into a single standalone **~768 KB** executable with zero Electron and zero external DLLs.
 
 Engineered for near-zero resource usage: **~5 MB RAM while actively playing live wallpaper**, **< 1 MB RAM while idle or when the UI is closed**, and **0% CPU/GPU** whenever fullscreen apps run, the desktop is covered, the display sleeps, or on battery.
 
@@ -24,14 +24,14 @@ Engineered for near-zero resource usage: **~5 MB RAM while actively playing live
 
 ### 1. Native Control Center UI (Zero Background RAM)
 - **Instant Access:** Open `ZeroWall.exe` or left-click the System Tray icon to access 4 clean tabs (**Wallpaper**, **Pod**, **Widget**, **Settings**).
-- **Visual Wallpaper Gallery + Drag & Drop:** Add videos via `+ Add` or drag & drop `.mp4 / .mkv / .mov / .webm` files directly onto the window; click any card to apply immediately.
+- **Visual Wallpaper Gallery + Drag & Drop:** Add video files, website URLs (e.g. WebGL/Three.js pages like `25th_hour`, YouTube), or local `.html` files via `+ Add ▾` or drag & drop; click any card to apply immediately.
 - **Bilingual (English / Bahasa Indonesia):** English by default; switch live anytime in **Settings → Language** or via the System Tray menu.
 - **Zero Overhead When Closed:** Closing the window (`×`) immediately releases all UI bitmaps and trims Working Set RAM back under **1 MB**.
 
-### 2. Ultra-Light Live Wallpaper Engine (D3D11VA + Auto-Proxy)
-- **Hardware GPU Decode & Present (`D3D11` `FLIP_DISCARD`)** with *Post-Warmup RAM Trim* and *EcoQoS*.
-- **Auto-Proxy GPU Cache:** High-resolution 4K/60fps videos are silently transcoded into a screen-matched H.264 proxy under `%LOCALAPPDATA%\ZeroWall\Cache` to keep GPU & disk usage near 0%.
-- **Smart Auto-Pause:** Automatically pauses (0% CPU/GPU) during fullscreen games, maximized windows covering the desktop, screen lock (`Win+L`), sleep, or battery power (optional).
+### 2. Hybrid Live Wallpaper Engine (D3D11VA Video + On-Demand Web/HTML5)
+- **Hardware GPU Video (`D3D11` `FLIP_DISCARD`)** with *Post-Warmup RAM Trim*, *EcoQoS*, and **Auto-Proxy GPU Cache** (`~5 MB` active RAM, `< 1 MB` idle).
+- **Interactive Web & HTML5 Wallpapers (Zero-Bloat On-Demand WebView2):** Load any website URL, WebGL/Shader scene, YouTube link, or local `.html` file behind the desktop with automatic live 16:9 thumbnail capture — without bundling `WebView2Loader.dll` and without loading WebView2 at all when playing video wallpapers!
+- **Smart Auto-Pause & Suspend:** Automatically pauses video (and calls `ICoreWebView2::TrySuspend` on webpages) for **0% CPU/GPU** during fullscreen games, covered desktop, screen lock (`Win+L`), sleep, or battery power.
 - **Multi-Monitor & Quality Controls:** Primary monitor, specific monitor, or span all displays; FPS limits (`15 / 24 / 30 / Native`), resolution cap (`Auto / 720p / 1080p / 1440p`), and scale modes (`Fill / Fit / Stretch`).
 
 ### 3. Desktop Pods (Desktop App & Folder Organizer)

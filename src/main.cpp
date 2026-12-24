@@ -20,6 +20,7 @@
 #include "power_monitor.h"
 #include "studio_ui.h"
 #include "video_engine.h"
+#include "web_engine.h"
 
 namespace {
 
@@ -41,6 +42,7 @@ constexpr wchar_t kAppVersion[] = L"1.0.0";
 enum MenuId : UINT {
   IDM_OPEN_UI = 1000,
   IDM_OPEN_VIDEO = 1001,
+  IDM_OPEN_WEB = 1015,
   IDM_TOGGLE_PAUSE = 1002,
   IDM_PAUSE_FULLSCREEN = 1003,
   IDM_PAUSE_BATTERY = 1004,
@@ -105,6 +107,7 @@ struct AppState {
   DesktopHost desktop;
   DesktopPodsManager pods;
   VideoEngine video;
+  WebEngine web;
   StudioUI studioUi;
 
   bool manualPaused = false;
@@ -291,7 +294,9 @@ bool EvaluatePlaybackState(bool forceApply = false,
 
   SetProcessEcoQos(isHidden);
 
-  if (!g_app.video.HasVideo() || g_app.video.HasError()) {
+  bool webActive = g_app.web.IsActive();
+  bool hasAny = webActive || (g_app.video.HasVideo() && !g_app.video.HasError());
+  if (!hasAny) {
     return false;
   }
 
@@ -303,10 +308,18 @@ bool EvaluatePlaybackState(bool forceApply = false,
 
   if (forceApply || shouldPause != g_app.effectivelyPaused) {
     g_app.effectivelyPaused = shouldPause;
-    if (shouldPause) {
-      g_app.video.Pause(true);
+    if (webActive) {
+      if (shouldPause) {
+        g_app.web.Pause();
+      } else {
+        g_app.web.Play();
+      }
     } else {
-      g_app.video.Play();
+      if (shouldPause) {
+        g_app.video.Pause(true);
+      } else {
+        g_app.video.Play();
+      }
     }
   }
   return shouldPause;
@@ -321,6 +334,24 @@ void LoadAndPlayVideo(const std::wstring &path) {
   ConfigManager::Save(g_app.config);
   g_app.manualPaused = false;
 
+  if (WebEngine::IsWebSource(path)) {
+    g_app.video.Shutdown();
+    g_app.web.SetHostHwnd(g_app.desktop.GetHwnd());
+    if (g_app.web.LoadUrl(path)) {
+      g_app.effectivelyPaused = false;
+      EvaluatePlaybackState(true);
+    }
+    g_app.studioUi.Refresh();
+    return;
+  }
+
+  if (g_app.web.IsActive()) {
+    g_app.web.Unload();
+  }
+  if (g_app.desktop.GetHwnd() && !g_app.video.HasVideo()) {
+    g_app.video.Initialize(g_app.desktop.GetHwnd(), g_app.trayHwnd);
+  }
+
   g_app.video.SetScaleMode(g_app.config.scaleMode);
   g_app.video.SetRenderMaxHeight(g_app.config.renderHeight);
   g_app.video.SetMaxFps(g_app.config.maxFps);
@@ -330,6 +361,13 @@ void LoadAndPlayVideo(const std::wstring &path) {
     EvaluatePlaybackState(true);
   }
   g_app.studioUi.Refresh();
+}
+
+void OpenWebUrlDialog(HWND ownerHwnd = nullptr) {
+  std::wstring url;
+  if (StudioUI::PromptWebUrl(g_app.hInstance, ownerHwnd, url) && !url.empty()) {
+    LoadAndPlayVideo(url);
+  }
 }
 
 void OpenVideoDialog(HWND ownerHwnd = nullptr) {
@@ -407,7 +445,11 @@ void ShowTrayMenu() {
   AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(menu, MF_STRING, IDM_OPEN_VIDEO,
               Tr(L"Add Video...", L"Tambah Video..."));
-  AppendMenuW(menu, MF_STRING | (g_app.video.HasVideo() ? 0 : MF_GRAYED),
+  AppendMenuW(menu, MF_STRING, IDM_OPEN_WEB,
+              Tr(L"Add Web URL...", L"Tambah URL Web..."));
+  AppendMenuW(menu,
+              MF_STRING |
+                  ((g_app.video.HasVideo() || g_app.web.IsActive()) ? 0 : MF_GRAYED),
               IDM_TOGGLE_PAUSE,
               g_app.manualPaused ? Tr(L"Resume", L"Lanjut")
                                  : Tr(L"Pause", L"Jeda"));
@@ -676,6 +718,7 @@ void ApplyDisplayModeChange(int newMode) {
   ConfigManager::Save(g_app.config);
   g_app.desktop.SetDisplayMode(newMode);
   g_app.video.UpdateVideoRect();
+  g_app.web.UpdateBounds();
   g_app.pods.SetTargetWorkArea(g_app.desktop.GetActiveWorkRect());
 }
 
@@ -707,6 +750,10 @@ void HandleMenuCommand(UINT id) {
 
   case IDM_OPEN_VIDEO:
     OpenVideoDialog();
+    break;
+
+  case IDM_OPEN_WEB:
+    OpenWebUrlDialog(g_app.studioUi.GetHwnd());
     break;
 
   case IDM_TOGGLE_PAUSE:
@@ -942,6 +989,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     AddTrayIcon();
     g_app.desktop.Reattach();
     g_app.video.UpdateVideoRect();
+    g_app.web.UpdateBounds();
     g_app.pods.OnDisplayOrShellChanged();
     return 0;
   }
@@ -982,21 +1030,25 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
           g_app.video.SetMaxFps(g_app.config.maxFps);
           g_app.pods.SetTargetWorkArea(g_app.desktop.GetActiveWorkRect());
           if (!g_app.config.videoPath.empty() &&
-              GetFileAttributesW(g_app.config.videoPath.c_str()) !=
-                  INVALID_FILE_ATTRIBUTES) {
+              (WebEngine::IsWebSource(g_app.config.videoPath) ||
+               GetFileAttributesW(g_app.config.videoPath.c_str()) !=
+                   INVALID_FILE_ATTRIBUTES)) {
             LoadAndPlayVideo(g_app.config.videoPath);
           }
         }
       } else if (g_app.desktop.EnsureAttached()) {
         g_app.video.UpdateVideoRect();
+        g_app.web.UpdateBounds();
       }
       bool occluded = false;
       EvaluatePlaybackState(false, &occluded);
+      g_app.web.OnThumbnailCaptureTimer();
       g_app.pods.OnDesktopGuardTick(!occluded);
     } else if (wParam == kTimerDisplaySettle) {
       KillTimer(hwnd, kTimerDisplaySettle);
       g_app.desktop.UpdateBounds();
       g_app.video.UpdateVideoRect();
+      g_app.web.UpdateBounds();
       g_app.pods.SetTargetWorkArea(g_app.desktop.GetActiveWorkRect());
       g_app.pods.OnDisplayOrShellChanged();
     }
@@ -1006,6 +1058,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
   case 0x02E0: // WM_DPICHANGED
     g_app.desktop.UpdateBounds();
     g_app.video.UpdateVideoRect();
+    g_app.web.UpdateBounds();
     g_app.pods.SetTargetWorkArea(g_app.desktop.GetActiveWorkRect());
     g_app.pods.OnDisplayOrShellChanged();
     // Re-settle once Explorer/Taskbar finishes restoring native work area after
@@ -1018,6 +1071,7 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
     if (wParam == SPI_SETWORKAREA || wParam == kSpiSetLogicalDpiOverride) {
       g_app.desktop.UpdateBounds();
       g_app.video.UpdateVideoRect();
+      g_app.web.UpdateBounds();
       g_app.pods.SetTargetWorkArea(g_app.desktop.GetActiveWorkRect());
       g_app.pods.OnDisplayOrShellChanged();
     }
@@ -1228,7 +1282,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     StudioUiCallbacks cb;
     cb.getConfig = []() -> const AppConfig & { return g_app.config; };
     cb.isManualPaused = []() { return g_app.manualPaused; };
-    cb.hasVideo = []() { return g_app.video.HasVideo(); };
+    cb.hasVideo = []() { return g_app.video.HasVideo() || g_app.web.IsActive(); };
     cb.selectVideo = [](const std::wstring &p) { LoadAndPlayVideo(p); };
     cb.addVideos = [](const std::vector<std::wstring> &paths) {
       for (const auto &p : paths) {
@@ -1242,7 +1296,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
       ConfigManager::RemoveFromLibrary(g_app.config, p);
       ConfigManager::Save(g_app.config);
     };
-    cb.openVideoPicker = []() { OpenVideoDialog(); };
+    cb.openVideoPicker = []() { OpenVideoDialog(g_app.studioUi.GetHwnd()); };
+    cb.openWebUrlPicker = []() { OpenWebUrlDialog(g_app.studioUi.GetHwnd()); };
     cb.togglePause = []() {
       g_app.manualPaused = !g_app.manualPaused;
       EvaluatePlaybackState(true);
@@ -1289,6 +1344,9 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     g_app.studioUi.Configure(hInstance, cb);
   }
 
+  g_app.web.SetThumbnailReadyCallback(
+      []() { g_app.studioUi.InvalidateWebThumbnails(); });
+
   g_app.desktop.SetDisplayMode(g_app.config.displayMode);
 
   // Initialize Pods immediately so desktop organizer appears instantly right at
@@ -1298,6 +1356,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
   if (g_app.desktop.CreateAndAttach(hInstance) &&
       g_app.video.Initialize(g_app.desktop.GetHwnd(), g_app.trayHwnd)) {
     g_app.videoEngineReady = true;
+    g_app.web.SetHostHwnd(g_app.desktop.GetHwnd());
     g_app.video.SetScaleMode(g_app.config.scaleMode);
     g_app.video.SetRenderMaxHeight(g_app.config.renderHeight);
     g_app.video.SetMaxFps(g_app.config.maxFps);
@@ -1306,7 +1365,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     std::wstring initialVideo =
         !cliVideo.empty() ? cliVideo : g_app.config.videoPath;
     if (!initialVideo.empty() &&
-        GetFileAttributesW(initialVideo.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        (WebEngine::IsWebSource(initialVideo) ||
+         GetFileAttributesW(initialVideo.c_str()) != INVALID_FILE_ATTRIBUTES)) {
       LoadAndPlayVideo(initialVideo);
     }
   }
@@ -1335,6 +1395,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
   WTSUnRegisterSessionNotification(g_app.trayHwnd);
 
   g_app.pods.Shutdown();
+  g_app.web.Unload();
   g_app.video.Shutdown();
   g_app.desktop.Destroy();
   RemoveTrayIcon();

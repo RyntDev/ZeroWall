@@ -18,6 +18,7 @@ struct StudioUiCallbacks {
     std::function<void(const std::vector<std::wstring>&)> addVideos;
     std::function<void(const std::wstring&)> removeLibraryVideo;
     std::function<void()> openVideoPicker;
+    std::function<void()> openWebUrlPicker;
     std::function<void()> togglePause;
     std::function<void(int)> setMaxFps;
     std::function<void(int)> setScaleMode;
@@ -45,11 +46,16 @@ public:
     void Show();
     void Close();
     bool IsOpen() const;
+    HWND GetHwnd() const { return m_hwnd; }
     void Refresh();
+    void InvalidateWebThumbnails();
+
+    static bool PromptWebUrl(HINSTANCE hInstance, HWND ownerHwnd, std::wstring& outUrl);
 
 private:
     enum class DropdownId : int {
         None = 0,
+        AddWallpaper,
         WidgetPosition,
         WidgetScale,
         PodScale,

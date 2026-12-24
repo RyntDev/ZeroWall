@@ -30,6 +30,7 @@ $sources = @(
     (Join-Path $scriptDir "src\media_controller.cpp"),
     (Join-Path $scriptDir "src\desktop_pods.cpp"),
     (Join-Path $scriptDir "src\video_engine.cpp"),
+    (Join-Path $scriptDir "src\web_engine.cpp"),
     (Join-Path $scriptDir "src\power_monitor.cpp"),
     (Join-Path $scriptDir "src\studio_ui.cpp"),
     (Join-Path $scriptDir "src\main.cpp")

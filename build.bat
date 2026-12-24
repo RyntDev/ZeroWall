@@ -26,6 +26,7 @@ clang++ -std=c++17 -Os -s -DNDEBUG -DUNICODE -D_UNICODE -Wall -Wextra ^
   "%DIR%src\media_controller.cpp" ^
   "%DIR%src\desktop_pods.cpp" ^
   "%DIR%src\video_engine.cpp" ^
+  "%DIR%src\web_engine.cpp" ^
   "%DIR%src\power_monitor.cpp" ^
   "%DIR%src\studio_ui.cpp" ^
   "%DIR%src\main.cpp" ^
