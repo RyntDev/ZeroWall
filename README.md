@@ -98,6 +98,16 @@ To build the Windows installer, compile `installer\ZeroWall.iss` with **Inno Set
 
 ---
 
+## Support Development
+
+<p align="center">
+  <a href="https://sociabuzz.com/rynodev/tribe" target="_blank" rel="noopener noreferrer">
+    <img src="docs/support-banner.svg" alt="Buy Me a Coffee — Support ZeroWall Development on SociaBuzz" width="100%" />
+  </a>
+</p>
+
+---
+
 ## License
 
 Released under the **MIT License** — see [LICENSE](LICENSE).
