@@ -18,6 +18,17 @@ enum COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT : int {
     COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_JPEG = 1,
 };
 
+enum COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND : int {
+    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY = 0,
+    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW = 1,
+    COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS = 2,
+};
+
+enum COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL : int {
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL = 0,
+    COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW = 1,
+};
+
 struct ICoreWebView2;
 struct ICoreWebView2Controller;
 struct ICoreWebView2Environment;
@@ -47,6 +58,10 @@ static constexpr GUID IID_ICoreWebView2_3 = {
 // {E9632730-6E1E-43AB-B7B8-7B2C9E62E094}
 static constexpr GUID IID_ICoreWebView2_8 = {
     0xe9632730, 0x6e1e, 0x43ab, {0xb7, 0xb8, 0x7b, 0x2c, 0x9e, 0x62, 0xe0, 0x94}};
+
+// {6921f954-79b0-437f-a997-c85811897c68}
+static constexpr GUID IID_ICoreWebView2_19 = {
+    0x6921f954, 0x79b0, 0x437f, {0xa9, 0x97, 0xc8, 0x58, 0x11, 0x89, 0x7c, 0x68}};
 
 // {e562e4f0-d7fa-43ac-8d71-c05150499f00}
 static constexpr GUID IID_ICoreWebView2Settings = {
@@ -272,5 +287,48 @@ struct ICoreWebView2_8 : public ICoreWebView2_7 {
     virtual HRESULT STDMETHODCALLTYPE _s8_4() = 0;
     virtual HRESULT STDMETHODCALLTYPE _s8_5() = 0;
     virtual HRESULT STDMETHODCALLTYPE _s8_6() = 0;
+};
+
+// Padding for ICoreWebView2_9 (9) + _10 (2) + _11 (3) + _12 (3) + _13 (1)
+// + _14 (3) + _15 (4) + _16 (3) + _17 (1) + _18 (2) = 31 slots
+struct ICoreWebView2_18_Pad : public ICoreWebView2_8 {
+    virtual HRESULT STDMETHODCALLTYPE _p00() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p01() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p02() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p03() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p04() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p05() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p06() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p07() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p08() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p09() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p10() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p11() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p12() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p13() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p14() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p15() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p16() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p17() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p18() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p19() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p20() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p21() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p22() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p23() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p24() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p25() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p26() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p27() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p28() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p29() = 0;
+    virtual HRESULT STDMETHODCALLTYPE _p30() = 0;
+};
+
+struct ICoreWebView2_19 : public ICoreWebView2_18_Pad {
+    virtual HRESULT STDMETHODCALLTYPE get_MemoryUsageTargetLevel(
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL* level) = 0;
+    virtual HRESULT STDMETHODCALLTYPE put_MemoryUsageTargetLevel(
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL level) = 0;
 };
 

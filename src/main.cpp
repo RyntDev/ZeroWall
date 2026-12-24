@@ -30,6 +30,7 @@ constexpr wchar_t kSingleInstanceMutex[] =
 
 constexpr UINT WM_APP_TRAY = WM_APP + 1;
 constexpr UINT WM_APP_SHOW_UI = WM_APP + 2;
+constexpr UINT WM_APP_REFRESH_WEB_THUMBS = WM_APP + 3;
 constexpr UINT_PTR kTimerAutoPause = 1;
 constexpr UINT_PTR kTimerDisplaySettle = 2;
 constexpr UINT kAutoPauseIntervalMs = 850;
@@ -337,6 +338,7 @@ void LoadAndPlayVideo(const std::wstring &path) {
   if (WebEngine::IsWebSource(path)) {
     g_app.video.Shutdown();
     g_app.web.SetHostHwnd(g_app.desktop.GetHwnd());
+    g_app.web.SetMaxFps(g_app.config.maxFps);
     if (g_app.web.LoadUrl(path)) {
       g_app.effectivelyPaused = false;
       EvaluatePlaybackState(true);
@@ -831,24 +833,28 @@ void HandleMenuCommand(UINT id) {
     g_app.config.maxFps = 15;
     ConfigManager::Save(g_app.config);
     g_app.video.SetMaxFps(15);
+    g_app.web.SetMaxFps(15);
     break;
 
   case IDM_FPS_24:
     g_app.config.maxFps = 24;
     ConfigManager::Save(g_app.config);
     g_app.video.SetMaxFps(24);
+    g_app.web.SetMaxFps(24);
     break;
 
   case IDM_FPS_30:
     g_app.config.maxFps = 30;
     ConfigManager::Save(g_app.config);
     g_app.video.SetMaxFps(30);
+    g_app.web.SetMaxFps(30);
     break;
 
   case IDM_FPS_NATIVE:
     g_app.config.maxFps = 0;
     ConfigManager::Save(g_app.config);
     g_app.video.SetMaxFps(0);
+    g_app.web.SetMaxFps(0);
     break;
 
   case IDM_AUTOSTART:
@@ -1007,6 +1013,10 @@ LRESULT CALLBACK TrayWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
   case WM_APP_SHOW_UI:
     g_app.studioUi.Show();
+    return 0;
+
+  case WM_APP_REFRESH_WEB_THUMBS:
+    g_app.studioUi.InvalidateWebThumbnails();
     return 0;
 
   case WM_COMMAND:
@@ -1306,6 +1316,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
       g_app.config.maxFps = fps;
       ConfigManager::Save(g_app.config);
       g_app.video.SetMaxFps(fps);
+      g_app.web.SetMaxFps(fps);
     };
     cb.setScaleMode = [](int mode) {
       g_app.config.scaleMode = mode;
@@ -1344,8 +1355,10 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
     g_app.studioUi.Configure(hInstance, cb);
   }
 
-  g_app.web.SetThumbnailReadyCallback(
-      []() { g_app.studioUi.InvalidateWebThumbnails(); });
+  g_app.web.SetThumbnailReadyCallback([]() {
+    if (g_app.trayHwnd)
+      PostMessageW(g_app.trayHwnd, WM_APP_REFRESH_WEB_THUMBS, 0, 0);
+  });
 
   g_app.desktop.SetDisplayMode(g_app.config.displayMode);
 
@@ -1357,6 +1370,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int) {
       g_app.video.Initialize(g_app.desktop.GetHwnd(), g_app.trayHwnd)) {
     g_app.videoEngineReady = true;
     g_app.web.SetHostHwnd(g_app.desktop.GetHwnd());
+    g_app.web.SetMaxFps(g_app.config.maxFps);
     g_app.video.SetScaleMode(g_app.config.scaleMode);
     g_app.video.SetRenderMaxHeight(g_app.config.renderHeight);
     g_app.video.SetMaxFps(g_app.config.maxFps);

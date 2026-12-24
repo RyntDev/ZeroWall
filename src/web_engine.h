@@ -27,6 +27,7 @@ public:
     static std::wstring FormatDisplayTitle(const std::wstring& sourceUrl);
 
     void SetHostHwnd(HWND hostHwnd);
+    void SetMaxFps(int maxFps);
     void SetThumbnailReadyCallback(std::function<void()> cb);
 
     bool LoadUrl(const std::wstring& sourceUrl);
@@ -51,11 +52,16 @@ public:
 
 private:
     static std::wstring FindEmbeddedWebViewDll();
+    static std::wstring ExtractYouTubeVideoId(const std::wstring& url);
     static std::wstring NormalizeNavigationUri(const std::wstring& sourceUrl);
     static std::wstring GetWebDataDirectory();
+    static std::wstring GetWebHostDirectory();
     static std::wstring GetWebThumbsDirectory();
+    static bool EnsureYouTubeHostPage();
 
     void ApplyVisibilityAndSuspendState();
+    void ApplyLowMemoryTarget();
+    void ApplyFpsLimitScript();
     void CapturePreviewToCache();
     void TrimProcessTree(bool enableEcoQos);
     void Hibernate();
@@ -81,8 +87,11 @@ private:
     bool m_paused = false;
     bool m_hibernated = false;
     bool m_initializing = false;
+    int m_maxFps = 24;
     int m_thumbCountdown = 0;
+    int m_thumbRetries = 2;
     int m_warmupTrimCountdown = 0;
+    int m_secondTrimCountdown = 0;
     ULONGLONG m_pausedSinceTick = 0;
     ULONGLONG m_lastTrimTick = 0;
     int m_generation = 0;
